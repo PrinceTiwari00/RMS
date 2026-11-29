@@ -743,8 +743,14 @@ CREATE TABLE IF NOT EXISTS z_reports (
   business_day_id TEXT NOT NULL REFERENCES business_days(id) ON DELETE CASCADE,
   business_date   TEXT NOT NULL,
   generated_at    TEXT NOT NULL DEFAULT (${POSTGRES_UTC_NOW_DEFAULT}),
-  payload         TEXT NOT NULL DEFAULT '{}'
+  payload         TEXT NOT NULL DEFAULT '{}',
+  superseded_at   TEXT,
+  superseded_by   TEXT,
+  superseded_reason TEXT NOT NULL DEFAULT ''
 );
+ALTER TABLE z_reports ADD COLUMN IF NOT EXISTS superseded_at TEXT;
+ALTER TABLE z_reports ADD COLUMN IF NOT EXISTS superseded_by TEXT;
+ALTER TABLE z_reports ADD COLUMN IF NOT EXISTS superseded_reason TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_z_reports_date ON z_reports(business_date);
 
 CREATE TABLE IF NOT EXISTS qr_tokens (
@@ -974,7 +980,7 @@ ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS break_started_at TEXT;
 -- ============================================== INVARIANT TRIGGERS (PL/pgSQL)
 CREATE OR REPLACE FUNCTION rms_trg_z_report_one_close() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM z_reports WHERE business_date = NEW.business_date) THEN
+  IF EXISTS (SELECT 1 FROM z_reports WHERE business_date = NEW.business_date AND superseded_at IS NULL) THEN
     RAISE EXCEPTION 'This business day already has a saved Z Report';
   END IF;
   RETURN NEW;
@@ -987,7 +993,7 @@ CREATE TRIGGER z_report_one_close BEFORE INSERT ON z_reports
 CREATE OR REPLACE FUNCTION rms_trg_closed_day_manual_insert() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM business_days WHERE business_date = NEW.business_date AND status = 'closed')
-     OR EXISTS (SELECT 1 FROM z_reports WHERE business_date = NEW.business_date) THEN
+     OR EXISTS (SELECT 1 FROM z_reports WHERE business_date = NEW.business_date AND superseded_at IS NULL) THEN
     RAISE EXCEPTION 'This business day is closed';
   END IF;
   RETURN NEW;
@@ -1000,7 +1006,7 @@ CREATE TRIGGER closed_day_manual_insert BEFORE INSERT ON day_book_entries
 CREATE OR REPLACE FUNCTION rms_trg_closed_day_manual_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM business_days WHERE business_date = OLD.business_date AND status = 'closed')
-     OR EXISTS (SELECT 1 FROM z_reports WHERE business_date = OLD.business_date) THEN
+     OR EXISTS (SELECT 1 FROM z_reports WHERE business_date = OLD.business_date AND superseded_at IS NULL) THEN
     RAISE EXCEPTION 'This business day is closed';
   END IF;
   RETURN NEW;
@@ -1020,7 +1026,7 @@ BEGIN
       (SELECT business_date FROM orders WHERE id = NEW.order_id),
       substr(NEW.created_at, 1, 10)
     );
-    IF EXISTS (SELECT 1 FROM z_reports WHERE business_date = resolved_date) THEN
+    IF EXISTS (SELECT 1 FROM z_reports WHERE business_date = resolved_date AND superseded_at IS NULL) THEN
       RAISE EXCEPTION 'This business day is closed';
     END IF;
   END IF;
@@ -1041,7 +1047,7 @@ BEGIN
       (SELECT business_date FROM orders WHERE id = NEW.order_id),
       substr(NEW.created_at, 1, 10)
     );
-    IF EXISTS (SELECT 1 FROM z_reports WHERE business_date = resolved_date) THEN
+    IF EXISTS (SELECT 1 FROM z_reports WHERE business_date = resolved_date AND superseded_at IS NULL) THEN
       RAISE EXCEPTION 'This business day is closed';
     END IF;
   END IF;

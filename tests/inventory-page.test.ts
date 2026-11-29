@@ -10,7 +10,8 @@ vi.mock("@/lib/store", () => ({
   useStore: () => ({ allowed: () => true }),
   usePoll: (path: string) => { state.path = path; return { data: state.response, error: state.error, reload: async () => {} }; },
 }));
-import InventoryPage, { AddItemModal } from "@/app/(staff)/admin/inventory/page";
+import InventoryPage from "@/app/(staff)/admin/inventory/page";
+import { AddItemModal } from "@/components/AddInventoryItemModal";
 
 process.env.RMS_DB_PATH = ":memory:";
 beforeAll(() => migrate());
