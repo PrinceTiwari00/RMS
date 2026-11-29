@@ -214,3 +214,30 @@ Application/test/configuration files changed relative to the before-removal snap
 - `vite.config.ts`
 
 Added: `tests/retired-modules.test.ts`, `tests/setup.ts`, this report and `docs/CURRENT_ROUTE_INVENTORY.json`. Also updated README, production-readiness documentation and status notes on the original audit/proposal reports. No dependencies, environment files, unrelated pages, backup tools or historical migrations were deleted.
+
+---
+
+# Split-the-check removal — 29 November 2026
+
+Requested by the owner: remove the split-the-check feature completely. The checkout screen had a "Split the check" card (Single check / Split evenly / By seat / By item) backed by a live preview endpoint; the guest QR pay sheet had its own equal 1–4 ways split. Both are gone, and the wording that implied them was rewritten. Paying one check with several tenders is **not** this feature and remains fully supported.
+
+## Removed functionality
+
+- Checkout screen: the "Split the check" card, its four mode buttons, per-guest buckets and the preview request that fed them.
+- `GET /api/orders/:id/split`, the `pos.split` permission, and the split strategy engine (`buildSplit`, `allocate`, split modes and bucket types) with its unit tests.
+- Guest QR payment: the equal-split selector, per-guest share cards and the "Pay my share / Pay full remaining" choice. A guest now pays the remaining balance on the open check, and a partial payment still leaves the check open for the rest.
+- Copy that referred to splitting: checkout guidance and short-by hints, the guest display-name hint, the guest payment flow description, the settings workflow step, the "finish the split" prompt, and the seat-tracking panel icon.
+
+## Retained
+
+- **Multi-tender settlement.** A check can still be closed with any number of cash/bank tenders, each recorded as its own payment row with its own tip. Live check: a Rs 492.00 check closed with Rs 246.00 cash plus Rs 246.00 bank in one request.
+- Guest partial payments (instalments) and the staff QR/settlement paths that use them.
+- Demo history still generates one- or two-tender checks, now labelled "Tender n of m".
+
+## Permissions and plan
+
+`pos.split` was removed from the permission catalogue, the front-of-house group, the server, cashier and shift-lead templates, and the Starter plan's core service list. Persisted legacy grants are retained but inert because `permissionsFor` filters to the active catalogue; no role gained or lost any other permission. `tests/split-retirement.test.ts` asserts the endpoint is unregistered, the key is gone everywhere, checkout rights survive, and a stored `pos.split` grant has no effect.
+
+## Documentation
+
+The audit findings, page report, production-readiness note and both route-inventory JSON files were updated: the retired route is dropped (190 staff routes) and the checkout service entry no longer lists the preview function.

@@ -8,14 +8,14 @@
  * supports those three numbers, so the tender stack is the primary surface and
  * the line list is context beside it.
  *
- * Split payment is modelled as a list of tenders rather than a special mode —
- * a guest paying half card, half eSewa is just two entries. Tips attach to a
- * tender, which is what makes card tip-adjust and the nightly payout possible.
- * Cash may over-tender (that is change); a card or wallet may not.
+ * Payment is a list of tenders, not a special mode — a guest paying half card,
+ * half eSewa is just two entries. Tips attach to a tender, which is what makes
+ * card tip-adjust and the nightly payout possible. Cash may over-tender (that
+ * is change); a card or wallet may not.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, errorMessage, qs } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
 import { usePoll, useStore } from "@/lib/store";
 import { Button, Card, Chip, Empty, Icon, Modal, TextInput, toast } from "@/components/ui";
 import { formatMoney, toPaisa, toRupees } from "@/domain/money";
@@ -29,16 +29,6 @@ interface OrderResponse {
   tenders: { id: TenderMethod; label: string; icon: string }[];
 }
 
-interface SplitBucket {
-  key: string;
-  label: string;
-  lines: { id: string; name: string; quantity: number; seat: number; amount: number }[];
-  subtotal: number;
-  vat: number;
-  serviceCharge: number;
-  discount: number;
-  total: number;
-}
 
 interface Exposure {
   held: number;
@@ -76,13 +66,6 @@ interface DraftTender {
   last4: string;
 }
 
-const SPLIT_MODES = [
-  { id: "none", label: "Single check", icon: "receipt" },
-  { id: "even", label: "Split evenly", icon: "users" },
-  { id: "seat", label: "By seat", icon: "table" },
-  { id: "item", label: "By item", icon: "menu" },
-] as const;
-
 let draftSequence = 0;
 
 export function CheckoutView({ orderId }: { orderId: string }) {
@@ -92,8 +75,6 @@ export function CheckoutView({ orderId }: { orderId: string }) {
 
   const { data, error: loadError, reload } = usePoll<OrderResponse>(`orders/${orderId}`, { interval: 4000 });
   const [drafts, setDrafts] = useState<DraftTender[]>([]);
-  const [splitMode, setSplitMode] = useState<(typeof SPLIT_MODES)[number]["id"]>("none");
-  const [buckets, setBuckets] = useState<SplitBucket[]>([]);
   const [exposure, setExposure] = useState<Exposure | null>(null);
   const [qr, setQr] = useState<{ payload: string; dataUrl: string; due: number } | null>(null);
   const [closed, setClosed] = useState<CloseResult | null>(null);
@@ -111,26 +92,6 @@ export function CheckoutView({ orderId }: { orderId: string }) {
       .then(setExposure)
       .catch(() => setExposure(null));
   }, [canPay]);
-
-  // Live split preview — nothing is written, it just shows who owes what.
-  useEffect(() => {
-    if (splitMode === "none") {
-      setBuckets([]);
-      return;
-    }
-    let live = true;
-    void api
-      .get<{ buckets: SplitBucket[] }>(`orders/${orderId}/split${qs({ mode: splitMode })}`)
-      .then((response) => {
-        if (live) setBuckets(response.buckets);
-      })
-      .catch(() => {
-        if (live) setBuckets([]);
-      });
-    return () => {
-      live = false;
-    };
-  }, [orderId, splitMode]);
 
   const due = order?.status === "closed" ? 0 : Math.max(0,(order?.total ?? 0)-(order?.tenders.filter(payment=>payment.status==="captured").reduce((sum,payment)=>sum+payment.amount,0)??0));
 
@@ -278,61 +239,6 @@ export function CheckoutView({ orderId }: { orderId: string }) {
           )}
         </Card>
 
-        {/* Split preview */}
-        {canPay && allowed("pos.split") && (
-          <Card title="Split the check" icon="users">
-            <div className="mb-3 flex flex-wrap gap-1.5">
-              {SPLIT_MODES.map((mode) => (
-                <button
-                  key={mode.id}
-                  type="button"
-                  onClick={() => setSplitMode(mode.id)}
-                  className={`btn !py-1.5 !text-xs ${splitMode === mode.id ? "btn-primary" : "btn-ghost"}`}
-                >
-                  <Icon name={mode.icon} className="size-3.5" />
-                  {mode.label}
-                </button>
-              ))}
-            </div>
-
-            {buckets.length === 0 ? (
-              <p className="text-xs text-ink-faint">
-                One payment for the whole table. Choose a split to see what each guest owes — VAT and service charge are
-                shared out proportionally, never duplicated.
-              </p>
-            ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {buckets.map((bucket, index) => (
-                  <div key={bucket.key} className="rounded-xl border border-rule bg-paper px-3 py-2">
-                    <p className="flex items-baseline justify-between gap-2 text-sm font-extrabold text-ink">
-                      <span>{bucket.label || `Guest ${index + 1}`}</span>
-                      <span className="tnum">{formatMoney(bucket.total)}</span>
-                    </p>
-                    <p className="tnum text-xs text-ink-faint">
-                      {bucket.lines.length} item{bucket.lines.length === 1 ? "" : "s"} · VAT{" "}
-                      {formatMoney(bucket.vat)}
-                      {bucket.serviceCharge > 0 && ` · SC ${formatMoney(bucket.serviceCharge)}`}
-                    </p>
-                    <ul className="mt-1 space-y-0.5">
-                      {bucket.lines.slice(0, 4).map((line) => (
-                        <li key={line.id} className="flex justify-between gap-2 text-xs text-ink-soft">
-                          <span className="truncate">
-                            {line.quantity > 1 ? `${line.quantity}× ` : ""}
-                            {line.name}
-                          </span>
-                          <span className="tnum shrink-0">{formatMoney(line.amount)}</span>
-                        </li>
-                      ))}
-                      {bucket.lines.length > 4 && (
-                        <li className="text-xs text-ink-faint">+ {bucket.lines.length - 4} more</li>
-                      )}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
-        )}
       </div>
 
       {/* ------------------------------------------------------------ tender side */}
@@ -373,7 +279,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
 
               {drafts.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-rule px-3 py-4 text-center text-xs text-ink-faint">
-                  Pick a payment method to begin. Split payment is just more than one tender.
+                  Pick a payment method to begin. Add a second tender only if the guest pays with more than one method.
                 </p>
               ) : (
                 <div className="flex flex-col gap-2">
@@ -434,7 +340,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
               )}
               {shortTender && tenders.length > 0 && (
                 <p className="mt-2 text-xs text-ink-faint">
-                  Short by {formatMoney(remaining)} — add another tender to finish the split.
+                  Short by {formatMoney(remaining)} — add another tender to cover the rest.
                 </p>
               )}
 
@@ -682,7 +588,7 @@ function TenderCard({
       {exceedsAvailable && (
         <p className="mt-2 flex items-start gap-2 rounded-lg bg-warn-soft px-2 py-1.5 text-xs font-semibold text-warn">
           <Icon name="alert" className="mt-0.5 size-3.5 shrink-0" />
-          Exceeds the store-and-forward cap of {formatMoney(exposure?.available ?? 0)}. Take cash or split it.
+          Exceeds the store-and-forward cap of {formatMoney(exposure?.available ?? 0)}. Take a smaller amount and collect the rest separately.
         </p>
       )}
     </div>

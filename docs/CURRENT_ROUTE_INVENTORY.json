@@ -839,7 +839,7 @@
     },
     {
       "file": "src/server/checkout.ts",
-      "lines": 405,
+      "lines": 380,
       "route": null,
       "imports": [
         "@/server/notifications",
@@ -859,15 +859,13 @@
         "qrcode",
         "@/domain/pricing",
         "@/domain/time",
-        "@/types",
-        "@/domain/checkout"
+        "@/types"
       ],
       "calls": [
         "(allowed as readonly string[]).includes(method)"
       ],
       "functions": [
         "offlineExposure",
-        "previewSplit",
         "closeCheck",
         "buildReceipt",
         "tenderLabel",
@@ -2747,7 +2745,7 @@
           "name": "icon",
           "type": "TEXT",
           "notnull": 1,
-          "dflt_value": "'🍽'",
+          "dflt_value": "'\ud83c\udf7d'",
           "pk": 0
         },
         {
@@ -4178,7 +4176,7 @@
           "name": "emoji",
           "type": "TEXT",
           "notnull": 1,
-          "dflt_value": "'🍽'",
+          "dflt_value": "'\ud83c\udf7d'",
           "pk": 0
         },
         {
@@ -8461,12 +8459,6 @@
       "method": "DELETE",
       "pattern": "/orders/:id/discount/:discountId",
       "permission": "pos.open",
-      "isPublic": false
-    },
-    {
-      "method": "GET",
-      "pattern": "/orders/:id/split",
-      "permission": "pos.split",
       "isPublic": false
     },
     {

@@ -1117,12 +1117,6 @@
     },
     {
       "method": "GET",
-      "pattern": "/orders/:id/split",
-      "permission": "pos.split",
-      "isPublic": false
-    },
-    {
-      "method": "GET",
       "pattern": "/orders/:id/payment-qr",
       "permission": "pos.checkout",
       "isPublic": false

@@ -1,6 +1,6 @@
 /**
  * Customer-facing service — QR table sessions, digital menu, staff-approved orders,
- * waiter calls, split billing, loyalty rewards, quiz, reviews, and CFD.
+ * waiter calls, QR payment, loyalty rewards, quiz, reviews, and CFD.
  */
 import { notifyStaff, notifyKitchenOrder } from "@/server/notifications";
 import QRCode from "qrcode";
@@ -441,7 +441,8 @@ export function submitGuestOrder(
 }
 
 /**
- * Pay from the phone: supports both single full payment and split-share partial payments.
+ * Pay from the phone: a guest may pay the whole remaining balance in one go, or
+ * top it up in instalments (a partial amount leaves the check open).
  */
 export function payGuestOrder(
   token: string,

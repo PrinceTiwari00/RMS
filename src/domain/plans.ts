@@ -32,7 +32,6 @@ const CORE_SERVICE: Permission[] = [
   "pos.fire",
   "pos.void",
   "pos.checkout",
-  "pos.split",
   "host.seat",
   "kds.view",
   "kds.ready",

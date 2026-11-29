@@ -320,9 +320,9 @@ export function seedHistory(rnd: Random): void {
       );
 
       // One or two tenders per check.
-      const splits = rnd.chance(0.16) ? 2 : 1;
+      const tenderCount = rnd.chance(0.16) ? 2 : 1;
       let remaining = total + tipBase;
-      for (let tenderIndex = 0; tenderIndex < splits; tenderIndex += 1) {
+      for (let tenderIndex = 0; tenderIndex < tenderCount; tenderIndex += 1) {
         const method = rnd.weighted<string>([
           ["cash", 42],
           ["card", 30],
@@ -331,7 +331,7 @@ export function seedHistory(rnd: Random): void {
           ["gift_card", 3],
           ["wallet", 2],
         ]);
-        const isLast = tenderIndex === splits - 1;
+        const isLast = tenderIndex === tenderCount - 1;
         const amount = isLast ? remaining : Math.round(remaining * rnd.float(0.35, 0.6, 2));
         const tip = isLast ? tipBase : 0;
         remaining -= amount;
@@ -348,7 +348,7 @@ export function seedHistory(rnd: Random): void {
           method,
           amount,
           tip,
-          splits > 1 ? `Guest ${tenderIndex + 1} of ${splits}` : "",
+          tenderCount > 1 ? `Tender ${tenderIndex + 1} of ${tenderCount}` : "",
           method === "card" ? `AUTH${rnd.int(100000, 999999)}` : null,
           method === "card" ? String(rnd.int(1000, 9999)) : null,
           closedAt,

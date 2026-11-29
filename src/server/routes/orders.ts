@@ -25,10 +25,10 @@ import {
   updateOrderMeta,
   addLines,
 } from "@/server/orders";
-import { closeCheck, forwardStoredPayments, offlineExposure, paymentQr, previewSplit, tipPayoutByServer } from "@/server/checkout";
+import { closeCheck, forwardStoredPayments, offlineExposure, paymentQr, tipPayoutByServer } from "@/server/checkout";
 import { arr, bool, has, int, nullableStr, num, optStr, paisa, q, qBool, required, str } from "@/server/coerce";
 import { businessDateNow, today } from "@/domain/time";
-import { cashSuggestions, TENDER_METHODS, type SplitMode } from "@/domain/checkout";
+import { cashSuggestions, TENDER_METHODS } from "@/domain/checkout";
 import { getSettings } from "@/server/settings";
 import { tipSuggestions } from "@/domain/pricing";
 import { roundToRupee } from "@/domain/money";
@@ -151,12 +151,6 @@ route("DELETE", "orders/:id/discount/:discountId", "pos.open", ({ params, body, 
 });
 
 // -------------------------------------------------------------------- checkout
-route("GET", "orders/:id/split", "pos.split", ({ params, query }) => {
-  const mode = str({ mode: query.get("mode") ?? undefined }, "mode", "none") as SplitMode;
-  if (!["none", "even", "seat", "item"].includes(mode)) throw badRequest("Unknown split mode");
-  return previewSplit(params.id, mode);
-});
-
 /** Scannable EMV QR for the outstanding balance on this check. */
 route("GET", "orders/:id/payment-qr", "pos.checkout", ({ params }) => paymentQr(params.id));
 

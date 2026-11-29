@@ -138,14 +138,14 @@ describe("10-stage dining workflow", () => {
     const resReq = resolveServiceRequest(help.id, null);
     expect(resReq.status).toBe("resolved");
 
-    // 08 Pay: partial split 50% + remaining 50% settle
+    // 08 Pay: part payment 50% from one guest, the remaining 50% settled by another
     const prePay = getOrder(approved.id)!;
     const half = Math.floor(prePay.total / 2);
     const part1 = payGuestOrder(resolved!.token, approved.id, {
       method: "wallet",
       amount: half,
       tip: 0,
-      label: "Aman · Split 1/2",
+      label: "Aman · part payment 1/2",
       guestId: g1.guest.id,
       guestName: "Aman",
     });
@@ -156,7 +156,7 @@ describe("10-stage dining workflow", () => {
       method: "card",
       amount: part1.remainingDue,
       tip: 5000,
-      label: "Riya · Split 2/2",
+      label: "Riya · part payment 2/2",
       guestId: g2.guest.id,
       guestName: "Riya",
       email: "riya@example.com",

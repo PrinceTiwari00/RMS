@@ -82,12 +82,12 @@ describe("closing the table page after counter payment", () => {
   });
 
   it("does not close a visit for a partial payment but closes a full QR payment", () => {
-    const split = visit();
-    const half = Math.floor(split.order.total / 2);
-    const partial = payGuestOrder(split.token, split.order.id, { method: "wallet", amount: half, guestId: split.guest.guest.id });
+    const ticket = visit();
+    const half = Math.floor(ticket.order.total / 2);
+    const partial = payGuestOrder(ticket.token, ticket.order.id, { method: "wallet", amount: half, guestId: ticket.guest.guest.id });
     expect(partial.paidInFull).toBe(false);
-    expect(guestVisitState(split.token, split.order.id).orderingAllowed).toBe(true);
-    expect(getActiveSession(split.table.id)?.id).toBe(split.guest.session.id);
+    expect(guestVisitState(ticket.token, ticket.order.id).orderingAllowed).toBe(true);
+    expect(getActiveSession(ticket.table.id)?.id).toBe(ticket.guest.session.id);
     const full = visit();
     const result = payGuestOrder(full.token, full.order.id, { method: "wallet", guestId: full.guest.guest.id });
     expect(result.paidInFull).toBe(true);

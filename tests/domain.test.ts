@@ -47,7 +47,7 @@ import {
   totalLaborCost,
 } from "@/domain/labor";
 import { POPULARITY_FACTOR, productMix, quadrantFor } from "@/domain/pmix";
-import { allocate, buildSplit, cashSuggestions, summarizeTenders } from "@/domain/checkout";
+import { cashSuggestions, summarizeTenders } from "@/domain/checkout";
 import {
   businessDateNow,
   clockFromMinutes,
@@ -361,50 +361,7 @@ describe("product mix matrix", () => {
 });
 
 // -------------------------------------------------------------------- checkout
-describe("checkout splits and tenders", () => {
-  it("allocates a whole amount across buckets with no rounding loss", () => {
-    for (const amount of [1, 999, 13910, 25000]) {
-      const shares = allocate(amount, [1, 1, 1]);
-      expect(shares.reduce((a, b) => a + b, 0)).toBe(amount);
-    }
-    expect(allocate(100, [0, 0])).toEqual([0, 0]);
-    expect(allocate(1000, [3, 1])).toEqual([750, 250]);
-  });
-
-  const lines = [
-    { id: "l1", name: "Momo", quantity: 1, seat: 1, amount: 32000 },
-    { id: "l2", name: "Burger", quantity: 1, seat: 2, amount: 45000 },
-    { id: "l3", name: "Beer", quantity: 2, seat: 1, amount: 90000 },
-  ];
-  const extras = { vat: 21710, serviceCharge: 16700, discount: 5000 };
-
-  it("splits by seat and keeps the parts equal to the whole", () => {
-    const buckets = buildSplit(lines, "seat", extras);
-    expect(buckets.map((bucket) => bucket.label)).toEqual(["Seat 1", "Seat 2"]);
-    expect(buckets[0].subtotal).toBe(122000);
-    expect(buckets[1].subtotal).toBe(45000);
-    expect(buckets.reduce((sum, bucket) => sum + bucket.total, 0)).toBe(
-      167000 + extras.vat + extras.serviceCharge - extras.discount,
-    );
-  });
-
-  it("splits evenly across guests", () => {
-    const buckets = buildSplit(lines, "even", extras);
-    expect(buckets).toHaveLength(2);
-    expect(buckets.reduce((sum, bucket) => sum + bucket.subtotal, 0)).toBe(167000);
-    expect(Math.abs(buckets[0].total - buckets[1].total)).toBeLessThanOrEqual(1);
-  });
-
-  it("splits per item into one bucket per line", () => {
-    const buckets = buildSplit(lines, "item", extras);
-    expect(buckets).toHaveLength(3);
-    expect(buckets.every((bucket) => bucket.lines.length === 1)).toBe(true);
-  });
-
-  it("returns nothing when the check is not being split", () => {
-    expect(buildSplit(lines, "none", extras)).toEqual([]);
-  });
-
+describe("checkout tenders", () => {
   it("validates tenders and computes change", () => {
     const due = 100000;
     expect(summarizeTenders(due, [{ method: "cash", amount: due }])).toMatchObject({

@@ -177,7 +177,7 @@ approvedGuestRoute("POST", "guest/:token/help", ({ params, body }) =>
   ),
 );
 
-/** Pay from the phone (full or split share). Cash and comp are refused. */
+/** Pay from the phone (full balance or a partial instalment). Cash and comp are refused. */
 approvedGuestRoute("POST", "guest/:token/pay", ({ params, body }) => {
   const method = str(body, "method", "bank");
   if (!(GUEST_TENDERS as readonly string[]).includes(method)) throw badRequest("Choose Bank / Online, or pay cash with staff");
@@ -196,7 +196,7 @@ approvedGuestRoute("POST", "guest/:token/pay", ({ params, body }) => {
   });
 });
 
-/** The amount due (accounting for any split payments already made) and tip ladder. */
+/** The amount still due (net of partial payments already made) and the tip ladder. */
 approvedGuestRoute("GET", "guest/:token/due", ({ params }) => {
   const order = guestOrder(params.token);
   if (!order) return { due: 0, total: 0, paidAmount: 0, suggestions: [], tips: [] };
