@@ -238,7 +238,7 @@ export function updateInventoryItem(id: string, input: InventoryInput, actor: Se
     id,
   );
   // Linked selling sizes share the per-piece purchase cost.
-  run("UPDATE menu_items SET cost = (SELECT units_per_sale * ? FROM menu_stock_links WHERE menu_item_id = menu_items.id) WHERE id IN (SELECT menu_item_id FROM menu_stock_links WHERE inventory_item_id = ?)", input.unitCost ?? existing.unit_cost, id);
+  run("UPDATE menu_items SET cost = (SELECT units_per_sale * CAST(? AS NUMERIC) FROM menu_stock_links WHERE menu_item_id = menu_items.id) WHERE id IN (SELECT menu_item_id FROM menu_stock_links WHERE inventory_item_id = ?)", input.unitCost ?? existing.unit_cost, id);
   audit(actor, "inventory.update", "inventory_item", id, existing.name);
   return getInventoryItem(id)!;
 }
@@ -422,11 +422,11 @@ export function getWaste(filter: { from?: string; to?: string; reason?: string; 
     params.push(filter.before.createdAt, filter.before.createdAt, filter.before.sequence);
   }
   if (filter.from) {
-    clauses.push("COALESCE(w.business_date, date(w.created_at)) >= ?");
+    clauses.push("COALESCE(w.business_date, substr(w.created_at, 1, 10)) >= ?");
     params.push(filter.from);
   }
   if (filter.to) {
-    clauses.push("COALESCE(w.business_date, date(w.created_at)) <= ?");
+    clauses.push("COALESCE(w.business_date, substr(w.created_at, 1, 10)) <= ?");
     params.push(filter.to);
   }
   if (filter.reason && filter.reason !== "all") {
@@ -593,7 +593,7 @@ export function openingStockOn(date: string): { itemId: string; name: string; op
   return all<{ id: string; name: string; current_stock: number; movement: number | null }>(
     `SELECT ii.id, ii.name, ii.current_stock,
             (SELECT COALESCE(SUM(it.delta), 0) FROM inventory_transactions it
-              WHERE it.inventory_item_id = ii.id AND date(it.created_at) >= ?) AS movement
+              WHERE it.inventory_item_id = ii.id AND substr(it.created_at, 1, 10) >= ?) AS movement
        FROM inventory_items ii WHERE ii.is_active = 1 AND ii.tracking_mode = 'sellable' ORDER BY ii.name`,
     since,
   ).map((row) => ({

@@ -147,7 +147,7 @@ export function createPlatformUser(input: CreatePlatformUserInput): PlatformUser
   if (!name || name.length > 120) throw badRequest("Your name is required and must be at most 120 characters");
   const email = normalizeEmail(input.email);
   assertPlatformPassword(input.password, email);
-  if (controlGet<{ id: string }>("SELECT id FROM platform_users WHERE email = ? COLLATE NOCASE", email)) {
+  if (controlGet<{ id: string }>("SELECT id FROM platform_users WHERE LOWER(email) = LOWER(?)", email)) {
     throw conflict("A platform account with that email already exists");
   }
   if (input.firstAccount) {
@@ -218,7 +218,7 @@ export function signInPlatform(email: string, password: string): PlatformSignInR
   const normalized = String(email ?? "").trim().toLowerCase();
   const supplied = String(password ?? "");
   if (!normalized || !supplied) throw unauthorized("Email and password are required");
-  const row = controlGet<PlatformUserRow>("SELECT * FROM platform_users WHERE email = ? COLLATE NOCASE", normalized);
+  const row = controlGet<PlatformUserRow>("SELECT * FROM platform_users WHERE LOWER(email) = LOWER(?)", normalized);
   if (!row || !row.is_active || !passwordMatches(row.password_hash, supplied)) {
     throw unauthorized("Email or password is not correct");
   }

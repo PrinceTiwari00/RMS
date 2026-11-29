@@ -26,7 +26,7 @@ import {
   type CookieJar,
 } from "@/lib/session";
 import { ensureDatabase } from "@/db/boot";
-import { withTenant } from "@/db/client";
+import { isPostgres, withTenant } from "@/db/client";
 import { visitCookieName } from "@/server/table-visits";
 import { guestMutationAllowed } from "@/server/guest-origin";
 import "@/server/routes";
@@ -95,7 +95,9 @@ async function handle(request: NextRequest, context: RouteContext): Promise<Next
       {
         error: configurationError
           ? (error as Error).message
-          : "The database could not be opened. Check RMS_DB_PATH, filesystem permissions and available disk space.",
+          : isPostgres()
+            ? "The database could not be opened. Check DATABASE_URL and verify your Neon PostgreSQL endpoint is reachable."
+            : "The database could not be opened. Check RMS_DB_PATH, filesystem permissions and available disk space.",
       },
       { status: 500 },
     );

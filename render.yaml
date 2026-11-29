@@ -2,23 +2,21 @@ services:
   - type: web
     name: rms
     runtime: node
-    plan: starter
-    # SQLite databases live on a single persistent disk; do not run multiple app instances.
-    numInstances: 1
+    plan: free
     buildCommand: npm ci && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health
-    disk:
-      name: rms-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
       - key: RMS_ENV
         value: production
+      # Paste your Neon Pooled Connection String (postgresql://...-pooler.../neondb?sslmode=require)
+      # when Render prompts during Blueprint setup, or in the Environment tab.
+      - key: DATABASE_URL
+        sync: false
       - key: RMS_DATA_DIR
-        value: /var/data
+        value: /tmp/rms-data
       - key: RMS_SECRET_KEY
         generateValue: true
       - key: RMS_SETUP_TOKEN

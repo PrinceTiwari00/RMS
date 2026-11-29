@@ -365,7 +365,7 @@ export function reorderItems(ids: string[]): void {
 export function refreshItemCost(menuItemId: string): number {
   const link = stockLink(menuItemId);
   if (link) {
-    const cost = Number(get<{ cost: number }>("SELECT unit_cost * ? AS cost FROM inventory_items WHERE id = ?", link.units_per_sale, link.inventory_item_id)?.cost ?? 0);
+    const cost = Number(get<{ cost: number }>("SELECT unit_cost * CAST(? AS NUMERIC) AS cost FROM inventory_items WHERE id = ?", link.units_per_sale, link.inventory_item_id)?.cost ?? 0);
     run("UPDATE menu_items SET cost = ? WHERE id = ?", cost, menuItemId);
     return cost;
   }

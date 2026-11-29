@@ -28,5 +28,5 @@ route("POST", "attendance/devices/:id/map", "admin.timeclock", ({ params, body, 
 route("GET", "attendance/punches", "admin.timeclock", ({ query }) => {
   const from = q(query, "from", businessDateNow()), to = q(query, "to", from);
   attendanceRange(from, to);
-  return { punches: all("SELECT p.id,p.punched_at AS punchedAt,p.source,p.kind,p.device_user_id AS deviceUserId,e.name AS employeeName,d.name AS deviceName FROM attendance_punches p LEFT JOIN employees e ON e.id=p.employee_id LEFT JOIN attendance_devices d ON d.id=p.device_id WHERE substr(p.punched_at,1,10) BETWEEN ? AND ? ORDER BY p.punched_at DESC LIMIT 1000", from, to) };
+  return { punches: all(`SELECT p.id,p.punched_at AS "punchedAt",p.source,p.kind,p.device_user_id AS "deviceUserId",e.name AS "employeeName",d.name AS "deviceName" FROM attendance_punches p LEFT JOIN employees e ON e.id=p.employee_id LEFT JOIN attendance_devices d ON d.id=p.device_id WHERE substr(p.punched_at,1,10) BETWEEN ? AND ? ORDER BY p.punched_at DESC LIMIT 1000`, from, to) };
 });

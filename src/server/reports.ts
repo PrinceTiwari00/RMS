@@ -119,7 +119,7 @@ function foodCostFor(from: string, to: string): number {
   const row = get<{ cost: number }>(
     `SELECT COALESCE(SUM(ABS(it.delta) * ii.unit_cost), 0) AS cost
        FROM inventory_transactions it JOIN inventory_items ii ON ii.id = it.inventory_item_id
-      WHERE it.reason = 'sale' AND COALESCE(it.business_date,date(it.created_at)) BETWEEN ? AND ?`,
+      WHERE it.reason = 'sale' AND COALESCE(it.business_date, substr(it.created_at, 1, 10)) BETWEEN ? AND ?`,
     from,
     to,
   );
@@ -129,7 +129,7 @@ function foodCostFor(from: string, to: string): number {
 function voidsFor(from: string, to: string): { count: number; amount: number } {
   const row = get<{ count: number; amount: number }>(
     `SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount FROM voids
-      WHERE date(created_at) BETWEEN ? AND ?`,
+      WHERE substr(created_at, 1, 10) BETWEEN ? AND ?`,
     from,
     to,
   );
@@ -139,9 +139,9 @@ function voidsFor(from: string, to: string): { count: number; amount: number } {
 /** Sales attributed to the hour the ticket was closed — for the day-part chart. */
 function hourOfDay(from: string, to: string): { hour: number; sales: number; checks: number }[] {
   const rows = all<{ hour: number; sales: number; checks: number }>(
-    `SELECT CAST(strftime('%H', closed_at) AS INTEGER) AS hour, SUM(total) AS sales, COUNT(*) AS checks
+    `SELECT CAST(substr(closed_at, 12, 2) AS INTEGER) AS hour, SUM(total) AS sales, COUNT(*) AS checks
        FROM orders WHERE status = 'closed' AND business_date BETWEEN ? AND ? AND closed_at IS NOT NULL
-      GROUP BY hour ORDER BY hour`,
+      GROUP BY 1 ORDER BY 1`,
     from,
     to,
   );
@@ -233,7 +233,7 @@ export function executiveReport(from?: string, to?: string): ExecutiveReport {
             COALESCE(SUM(COALESCE(t.regular_hours, 0) + COALESCE(t.overtime_hours, 0)), 0) AS hours,
             COALESCE(SUM((t.regular_hours * t.hourly_rate) + (t.overtime_hours * t.hourly_rate * 1.5)) / 100.0, 0) AS cost
        FROM time_entries t JOIN employees e ON e.id = t.employee_id LEFT JOIN roles r ON r.id = e.role_id
-      WHERE COALESCE(t.business_date, date(t.clock_in)) BETWEEN ? AND ?
+      WHERE COALESCE(t.business_date, substr(t.clock_in, 1, 10)) BETWEEN ? AND ?
       GROUP BY r.title ORDER BY cost DESC`,
     start,
     end,
@@ -313,7 +313,7 @@ export function pmixReport(from?: string, to?: string): PmixReport {
        JOIN menu_items mi ON mi.id = oi.menu_item_id
        LEFT JOIN categories c ON c.id = mi.category_id
       WHERE o.status = 'closed' AND oi.is_void = 0 AND o.business_date BETWEEN ? AND ?
-      GROUP BY mi.id ORDER BY revenue DESC`,
+      GROUP BY mi.id, c.name ORDER BY revenue DESC`,
     start,
     end,
   );
@@ -391,19 +391,19 @@ export function buildZReport(date: string): ZReport {
   const discounts = all<{ reason: string; amount: number; count: number }>(
     `SELECT COALESCE(NULLIF(reason, ''), 'Unspecified') AS reason, SUM(amount) AS amount, COUNT(*) AS count
        FROM order_discounts d JOIN orders o ON o.id = d.order_id
-      WHERE o.business_date = ? GROUP BY reason ORDER BY amount DESC`,
+      WHERE o.business_date = ? GROUP BY 1 ORDER BY amount DESC`,
     date,
   );
   const voidDetail = all<{ reason: string; amount: number; count: number }>(
     `SELECT COALESCE(NULLIF(reason, ''), 'Unspecified') AS reason, SUM(amount) AS amount, COUNT(*) AS count
-       FROM voids WHERE date(created_at) = ? GROUP BY reason ORDER BY amount DESC`,
+       FROM voids WHERE substr(created_at, 1, 10) = ? GROUP BY 1 ORDER BY amount DESC`,
     date,
   );
   const byServer = all<{ id: string; name: string; checks: number; sales: number; tips: number }>(
     `SELECT COALESCE(e.id, '') AS id, COALESCE(e.name, 'Unassigned') AS name, COUNT(o.id) AS checks,
             COALESCE(SUM(o.total), 0) AS sales, COALESCE(SUM(o.tip), 0) AS tips
        FROM orders o LEFT JOIN employees e ON e.id = o.server_id
-      WHERE o.status = 'closed' AND o.business_date = ? GROUP BY o.server_id ORDER BY sales DESC`,
+      WHERE o.status = 'closed' AND o.business_date = ? GROUP BY o.server_id, e.id, e.name ORDER BY sales DESC`,
     date,
   );
   const cashCounts = all<{ denomination: string; expected_count: number; counted_count: number }>(

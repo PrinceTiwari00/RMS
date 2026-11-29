@@ -44,8 +44,8 @@ export function stockLink(menuItemId: string) {
 
 export function stockLinks(itemId: string) {
   return all<{ menuItemId: string; itemName: string; price: number; unitsPerSale: number; saleUnit: string }>(
-    `SELECT l.menu_item_id AS menuItemId, mi.name AS itemName, mi.price,
-       l.units_per_sale AS unitsPerSale, l.sale_unit AS saleUnit
+    `SELECT l.menu_item_id AS "menuItemId", mi.name AS "itemName", mi.price,
+       l.units_per_sale AS "unitsPerSale", l.sale_unit AS "saleUnit"
        FROM menu_stock_links l JOIN menu_items mi ON mi.id = l.menu_item_id WHERE l.inventory_item_id = ? ORDER BY mi.name`, itemId,
   );
 }
@@ -61,7 +61,7 @@ export function setStockLink(itemId: string, menuItemId: string, saleUnit: strin
   if (existing && existing.inventory_item_id !== itemId) throw badRequest("This menu item is linked to another stock item. Remove that link first.");
   run(`INSERT INTO menu_stock_links (menu_item_id, inventory_item_id, units_per_sale, sale_unit) VALUES (?, ?, ?, ?)
     ON CONFLICT(menu_item_id) DO UPDATE SET units_per_sale = excluded.units_per_sale, sale_unit = excluded.sale_unit`, menuItemId, itemId, units, saleUnit);
-  run("UPDATE menu_items SET cost = (SELECT unit_cost * ? FROM inventory_items WHERE id = ?) WHERE id = ?", units, itemId, menuItemId);
+  run("UPDATE menu_items SET cost = (SELECT unit_cost * CAST(? AS NUMERIC) FROM inventory_items WHERE id = ?) WHERE id = ?", units, itemId, menuItemId);
   audit(actor, "inventory.link", "inventory_item", itemId, `${menuItemId}: ${units} pieces per ${saleUnit}`);
 }
 

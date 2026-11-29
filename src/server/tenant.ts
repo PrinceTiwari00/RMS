@@ -22,8 +22,13 @@ import {
   controlTx,
   dataDir,
   get,
+  isPostgres,
   migrate,
+  pgDropSchema,
+  pgSchemaBytes,
+  pgSchemaExists,
   run,
+  schemaForScope,
   uuid,
   withTenant,
   type TenantScope,
@@ -185,7 +190,7 @@ export function getTenantById(id: string): Tenant | null {
 export function getTenantByCode(code: string): Tenant | null {
   const normalised = String(code ?? "").trim();
   if (!normalised) return null;
-  const row = controlGet<TenantRow>("SELECT * FROM tenants WHERE code = ? COLLATE NOCASE", normalised);
+  const row = controlGet<TenantRow>("SELECT * FROM tenants WHERE LOWER(code) = LOWER(?)", normalised);
   return row ? mapRow(row) : null;
 }
 
@@ -317,7 +322,12 @@ function writeBranding(tenant: Pick<Tenant, "name" | "tagline" | "pinLength">): 
     pin_length: String(tenant.pinLength),
   };
   for (const [key, value] of Object.entries(settings)) {
-    run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)", key, value, stamp);
+    run(
+      "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      key,
+      value,
+      stamp,
+    );
   }
 }
 
@@ -356,7 +366,7 @@ function installAdmin(tenant: Tenant, adminName: string, pin: string): string {
     );
   }
   run(
-    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('pin_length', ?, ?)",
+    "INSERT INTO settings (key, value, updated_at) VALUES ('pin_length', ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
     String(tenant.pinLength),
     nowStamp(),
   );
@@ -428,12 +438,17 @@ export function createTenant(input: CreateTenantInput): CreatedTenant {
   };
 
   const absolute = tenantDbPath(tenant);
-  if (fs.existsSync(absolute)) {
+  const pgSchema = isPostgres() ? schemaForScope(tenantScope(tenant)) : null;
+  if (pgSchema) {
+    if (pgSchemaExists(pgSchema)) {
+      throw conflict(`A database schema already exists for ${tenant.code}; choose a different restaurant code`);
+    }
+  } else if (fs.existsSync(absolute)) {
     throw conflict(`A database already exists at ${tenant.dbFile}; choose a different restaurant code`);
   }
 
   controlTx(() => {
-    if (controlGet<{ id: string }>("SELECT id FROM tenants WHERE code = ? COLLATE NOCASE", code)) {
+    if (controlGet<{ id: string }>("SELECT id FROM tenants WHERE LOWER(code) = LOWER(?)", code)) {
       throw conflict(`Restaurant code "${code}" is already in use`);
     }
     controlRun(
@@ -468,7 +483,9 @@ export function createTenant(input: CreateTenantInput): CreatedTenant {
         seedCoreRoles();
         seedCoreStations();
         run(
-          "INSERT OR REPLACE INTO terminals (id, name, area, kind, is_active) VALUES ('term-pos-1', 'Register 1', 'main', 'pos', 1)",
+          `INSERT INTO terminals (id, name, area, kind, is_active)
+           VALUES ('term-pos-1', 'Register 1', 'main', 'pos', 1)
+           ON CONFLICT (id) DO UPDATE SET name = excluded.name, area = excluded.area, kind = excluded.kind, is_active = excluded.is_active`,
         );
       }
       writeBranding(tenant);
@@ -479,8 +496,12 @@ export function createTenant(input: CreateTenantInput): CreatedTenant {
   } catch (error) {
     // Provisioning is all-or-nothing: leave no half-built restaurant behind.
     try {
-      closeConnection(absolute);
-      fs.rmSync(path.dirname(absolute), { recursive: true, force: true });
+      if (pgSchema) {
+        pgDropSchema(pgSchema);
+      } else {
+        closeConnection(absolute);
+        fs.rmSync(path.dirname(absolute), { recursive: true, force: true });
+      }
     } catch {
       /* best effort */
     }
@@ -541,10 +562,14 @@ export function updateTenant(id: string, patch: UpdateTenantInput): Tenant {
     try {
       withTenant(tenantScope(tenant), () => {
         const stamp = nowStamp();
-        run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('restaurant_name', ?, ?)", name, stamp);
+        run(
+          "INSERT INTO settings (key, value, updated_at) VALUES ('restaurant_name', ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+          name,
+          stamp,
+        );
         if (patch.tagline !== undefined) {
           run(
-            "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('restaurant_tagline', ?, ?)",
+            "INSERT INTO settings (key, value, updated_at) VALUES ('restaurant_tagline', ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
             String(patch.tagline).trim().slice(0, 160),
             stamp,
           );
@@ -628,13 +653,17 @@ export function resetTenantAdminPin(id: string, pin: string, actor: { id: string
   return updated;
 }
 
-/** Delete a restaurant's files. Deliberately not exposed over the API. */
+/** Delete a restaurant's database/schema. Deliberately not exposed over the API. */
 export function destroyTenant(id: string): void {
   const tenant = getTenantById(id);
   if (!tenant) throw notFound("Restaurant not found");
-  const absolute = tenantDbPath(tenant);
-  closeConnection(absolute);
-  fs.rmSync(path.dirname(absolute), { recursive: true, force: true });
+  if (isPostgres()) {
+    pgDropSchema(schemaForScope(tenantScope(tenant)));
+  } else {
+    const absolute = tenantDbPath(tenant);
+    closeConnection(absolute);
+    fs.rmSync(path.dirname(absolute), { recursive: true, force: true });
+  }
   controlRun("DELETE FROM tenants WHERE id = ?", id);
 }
 
@@ -657,12 +686,15 @@ export function tenantStats(tenant: Tenant): TenantStats {
   const absolute = tenantDbPath(tenant);
   let dbBytes = 0;
   try {
-    dbBytes = fs.statSync(absolute).size;
+    dbBytes = isPostgres()
+      ? pgSchemaBytes(schemaForScope(tenantScope(tenant)))
+      : fs.statSync(absolute).size;
   } catch {
     dbBytes = 0;
   }
 
   try {
+    const utcDate = new Date().toISOString().slice(0, 10);
     const stats = withTenant(tenantScope(tenant), () => {
       const row = get<{
         staff: number;
@@ -680,9 +712,11 @@ export function tenantStats(tenant: Tenant): TenantStats {
            (SELECT COUNT(*) FROM menu_items) AS menu_items,
            (SELECT COUNT(*) FROM tables) AS tables,
            (SELECT COUNT(*) FROM orders WHERE status IN ('open','sent')) AS open_orders,
-           (SELECT COUNT(*) FROM orders WHERE business_date = date('now')) AS orders_today,
-           (SELECT COALESCE(SUM(total), 0) FROM orders WHERE status = 'closed' AND business_date = date('now')) AS sales_today,
+           (SELECT COUNT(*) FROM orders WHERE business_date = ?) AS orders_today,
+           (SELECT COALESCE(SUM(total), 0) FROM orders WHERE status = 'closed' AND business_date = ?) AS sales_today,
            (SELECT MAX(created_at) FROM orders) AS orders_last`,
+        utcDate,
+        utcDate,
       );
       return {
         staff: Number(row?.staff ?? 0),

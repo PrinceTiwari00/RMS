@@ -20,6 +20,37 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setClockSettingsReader } from "@/domain/time";
 import { requiresPreparationByDefault } from "@/domain/preparation";
+import {
+  CONTROL_SCHEMA,
+  databaseUrl,
+  isPostgres,
+  pgAll,
+  pgDropSchema,
+  pgExec,
+  pgGet,
+  pgMigrateControl,
+  pgMigrateTenant,
+  pgPing,
+  pgReadClockSettings,
+  pgResetAllSchemas,
+  pgRun,
+  pgSchemaBytes,
+  pgSchemaExists,
+  pgTx,
+  schemaForScope,
+  shutdownPgBridge,
+} from "@/db/postgres";
+
+export {
+  databaseUrl,
+  isPostgres,
+  pgDropSchema,
+  pgPing,
+  pgResetAllSchemas,
+  pgSchemaBytes,
+  pgSchemaExists,
+  schemaForScope,
+};
 
 export type SqlValue = string | number | bigint | null | Uint8Array;
 
@@ -104,8 +135,16 @@ function connections(): Map<string, DatabaseSync> {
   return globalForDb.__rmsDbs;
 }
 
+/** Active PostgreSQL schema for the current async context. */
+export function activePostgresSchema(): string {
+  return schemaForScope(tenantStorage.getStore() ?? null);
+}
+
 // Read the active tenant's clock without opening a database during pure time calculations.
 setClockSettingsReader(() => {
+  if (isPostgres()) {
+    return pgReadClockSettings(activePostgresSchema());
+  }
   const connection = connections().get(activeDatabasePath());
   if (!connection) return null;
   try {
@@ -140,6 +179,9 @@ export function controlDb(): DatabaseSync {
 
 /** Test helper: drop every cached connection (used with RMS_DB_PATH=":memory:"). */
 export function resetConnection(): void {
+  if (isPostgres()) {
+    shutdownPgBridge();
+  }
   const cache = connections();
   for (const connection of cache.values()) {
     try {
@@ -165,26 +207,38 @@ export function closeConnection(target: string): void {
 }
 
 export function all<T = Row>(sql: string, ...params: unknown[]): T[] {
+  if (isPostgres()) return pgAll<T>(activePostgresSchema(), sql, params);
   const rows = db().prepare(sql).all(...normalizeAll(params));
   return rows as unknown as T[];
 }
 
 export function get<T = Row>(sql: string, ...params: unknown[]): T | undefined {
+  if (isPostgres()) return pgGet<T>(activePostgresSchema(), sql, params);
   const row = db().prepare(sql).get(...normalizeAll(params));
   return row as unknown as T | undefined;
 }
 
 export function run(sql: string, ...params: unknown[]): { changes: number; lastInsertRowid: number | bigint } {
+  if (isPostgres()) return pgRun(activePostgresSchema(), sql, params);
   const result = db().prepare(sql).run(...normalizeAll(params));
   // node:sqlite types `changes` as number|bigint; normalise so callers can compare.
   return { changes: Number(result.changes), lastInsertRowid: result.lastInsertRowid };
 }
 
 export function exec(sql: string): void {
+  if (isPostgres()) {
+    pgExec(activePostgresSchema(), sql);
+    return;
+  }
   db().exec(sql);
 }
 
 export function scalar<T = unknown>(sql: string, ...params: unknown[]): T | undefined {
+  if (isPostgres()) {
+    const row = pgGet<Record<string, unknown>>(activePostgresSchema(), sql, params);
+    if (!row) return undefined;
+    return Object.values(row)[0] as T | undefined;
+  }
   const row = db().prepare(sql).get(...normalizeAll(params)) as unknown as Record<string, unknown> | undefined;
   if (!row) return undefined;
   const first = Object.values(row)[0];
@@ -193,17 +247,23 @@ export function scalar<T = unknown>(sql: string, ...params: unknown[]): T | unde
 
 // ------------------------------------------------------------- control plane I/O
 // The control plane owns the restaurant registry, so it must never depend on the
-// active tenant scope. These helpers always talk to `control.db`.
+// active tenant scope. These helpers always talk to `control.db` (or `rms_control` on PostgreSQL).
 
 export function controlAll<T = Row>(sql: string, ...params: unknown[]): T[] {
+  if (isPostgres()) return pgAll<T>(CONTROL_SCHEMA, sql, params);
   return controlDb().prepare(sql).all(...normalizeAll(params)) as unknown as T[];
 }
 
 export function controlGet<T = Row>(sql: string, ...params: unknown[]): T | undefined {
+  if (isPostgres()) return pgGet<T>(CONTROL_SCHEMA, sql, params);
   return controlDb().prepare(sql).get(...normalizeAll(params)) as unknown as T | undefined;
 }
 
 export function controlRun(sql: string, ...params: unknown[]): { changes: number } {
+  if (isPostgres()) {
+    const res = pgRun(CONTROL_SCHEMA, sql, params);
+    return { changes: res.changes };
+  }
   const result = controlDb().prepare(sql).run(...normalizeAll(params));
   return { changes: Number(result.changes) };
 }
@@ -211,6 +271,7 @@ export function controlRun(sql: string, ...params: unknown[]): { changes: number
 let controlSavepointDepth = 0;
 
 export function controlTx<T>(fn: () => T): T {
+  if (isPostgres()) return pgTx(CONTROL_SCHEMA, fn);
   const connection = controlDb();
   if (controlSavepointDepth > 0) return fn();
   controlSavepointDepth = 1;
@@ -238,6 +299,7 @@ let savepointDepth = 0;
  * helpers can stay atomic while composing into a larger operation.
  */
 export function tx<T>(fn: () => T): T {
+  if (isPostgres()) return pgTx(activePostgresSchema(), fn);
   const connection = db();
   const outermost = savepointDepth === 0;
   if (outermost) {
@@ -289,6 +351,10 @@ function readSchema(fileName: string): string {
 
 /** Idempotent schema creation for the active restaurant, safe on every cold start. */
 export function migrate(): void {
+  if (isPostgres()) {
+    pgMigrateTenant(activePostgresSchema());
+    return;
+  }
   if (!schemaCache.sql) schemaCache.sql = readSchema("schema.sql");
   const connection = db();
   connection.exec(schemaCache.sql);
@@ -401,6 +467,10 @@ function ensureColumn(connection: DatabaseSync, table: string, column: string, d
 
 /** Idempotent schema creation for the platform/control database. */
 export function migrateControl(): void {
+  if (isPostgres()) {
+    pgMigrateControl();
+    return;
+  }
   if (!schemaCache.controlSql) schemaCache.controlSql = readSchema("control-schema.sql");
   controlDb().exec(schemaCache.controlSql);
 }

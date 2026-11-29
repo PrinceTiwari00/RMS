@@ -1,4 +1,4 @@
-import { all, get, run, tx, uuid } from "@/db/client";
+import { all, get, isPostgres, run, tx, uuid } from "@/db/client";
 import { businessDateNow, nowStamp } from "@/domain/time";
 
 // Child rows first; foreign-key enforcement stays enabled throughout the reset.
@@ -36,9 +36,9 @@ export function prepareDemoOpeningDay() {
       run("INSERT INTO inventory_transactions (id, inventory_item_id, delta, reason, reference_id, actor, created_at, business_date) VALUES (?, ?, ?, 'adjustment', 'demo-opening-balance', 'Demo opening balance', ?, ?)", uuid(), item.id, item.current_stock, stamp, date);
     }
     run("INSERT INTO business_days (id, business_date, opened_at, opening_float, status, notes) VALUES (?, ?, ?, ?, 'open', 'Fresh demo opening: no customer activity')", uuid(), date, stamp, float);
-    run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('demo_opening_date', ?, ?)", date, stamp);
+    run("INSERT INTO settings (key, value, updated_at) VALUES ('demo_opening_date', ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", date, stamp);
     run("INSERT INTO audit_log (id, actor_name, action, entity_type, detail, created_at) VALUES (?, 'system', 'demo.opening', 'demo', 'Prepared opening day; configuration and opening stock retained.', ?)", uuid(), stamp);
-    if (all("PRAGMA foreign_key_check").length) throw new Error("Opening-day foreign-key verification failed; reset rolled back.");
+    if (!isPostgres() && all("PRAGMA foreign_key_check").length) throw new Error("Opening-day foreign-key verification failed; reset rolled back.");
     return { date, openingFloat: float, cleared };
   });
 }

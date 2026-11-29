@@ -18,7 +18,7 @@ export function seedCoreRoles(): Map<string, string> {
       index,
     );
     for (const permission of definition.permissions as Permission[]) {
-      run("INSERT OR IGNORE INTO role_permissions (role_id, permission) VALUES (?, ?)", id, permission);
+      run("INSERT INTO role_permissions (role_id, permission) VALUES (?, ?) ON CONFLICT DO NOTHING", id, permission);
     }
   });
   return ids;
@@ -26,7 +26,7 @@ export function seedCoreRoles(): Map<string, string> {
 
 export function seedCoreStations(): void {
   run(
-    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('stations', ?, ?)",
+    "INSERT INTO settings (key, value, updated_at) VALUES ('stations', ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
     JSON.stringify(DEFAULT_STATIONS),
     nowStamp(),
   );

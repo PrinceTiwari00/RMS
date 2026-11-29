@@ -278,7 +278,7 @@ export function createRole(
     .replace(/^_+|_+$/g, "")
     .slice(0, 40);
   if (!name) throw badRequest("Role name is required");
-  if (get("SELECT id FROM roles WHERE name = ? OR title = ? COLLATE NOCASE", name, title)) {
+  if (get("SELECT id FROM roles WHERE name = ? OR LOWER(title) = LOWER(?)", name, title)) {
     throw badRequest("A role with that name already exists");
   }
   const id = uuid();
@@ -314,7 +314,7 @@ export function setRolePermissions(roleId: string, permissions: string[], actor:
     run("DELETE FROM role_permissions WHERE role_id = ?", roleId);
     for (const permission of permissions) {
       if (!valid.has(permission)) continue;
-      run("INSERT OR IGNORE INTO role_permissions (role_id, permission) VALUES (?, ?)", roleId, permission);
+      run("INSERT INTO role_permissions (role_id, permission) VALUES (?, ?) ON CONFLICT DO NOTHING", roleId, permission);
     }
   });
   audit(actor, "admin.permissions.update", "role", roleId, `${role.name}: ${permissions.length} permission(s)`);

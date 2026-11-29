@@ -12,25 +12,28 @@ employee, and the seeded role matrix already grants every restaurant-level
 permission (`admin.*`, `reports.*`, `pos.*`, `host.*`, `kds.*`, `guest.cfd`). That
 keeps the existing permission model as the single source of truth.
 
-## Why one database per restaurant
+## Why one isolated database / schema per restaurant
 
 The alternative — a `tenant_id` column on all ~40 tables — would mean touching
 every query, every foreign key and every report, with a permanent risk that one
 `WHERE` clause gets forgotten and leaks another restaurant's data.
 
-Instead:
+Instead, RMS isolates every restaurant structurally in both supported engines:
+
+- **Cloud / Neon PostgreSQL (`DATABASE_URL` set):** dedicated PostgreSQL schemas inside one Neon database (`"rms_control"` for platform accounts + registry, and `"tenant_<code>"` for each restaurant, scoped per query/transaction via `SET LOCAL search_path`).
+- **Local SQLite (`DATABASE_URL` unset):** separate SQLite files under `RMS_DATA_DIR` (`data/`):
 
 ```
-data/
-├── control.db                     platform accounts + restaurant registry
+data/                              (or Neon PostgreSQL schemas)
+├── control.db                     ("rms_control") platform accounts + restaurant registry
 └── tenants/
     ├── terai-kitchen/
-    │   └── rms.db                 that restaurant's whole world
+    │   └── rms.db                 ("tenant_terai_kitchen") that restaurant's whole world
     └── himalayan-grill/
-        └── rms.db
+        └── rms.db                 ("tenant_himalayan_grill")
 ```
 
-Isolation is enforced by the filesystem: a query physically cannot return another
+Isolation is enforced structurally: a query in one tenant scope cannot return another
 restaurant's rows. The existing service layer is unchanged — `all/get/run` simply
 resolve to the restaurant named by the request's async context.
 
@@ -40,7 +43,7 @@ request
       → resolve tenant (signed session tid → tenant cookie → ?tenant= → QR token → single store)
       → withTenant(tenant)  ── AsyncLocalStorage
           → staff session, CSRF, permissions
-              → service code (all/get/run)  → data/tenants/<code>/rms.db
+              → service code (all/get/run)  → tenant_<code_with_underscores> (Neon) or data/tenants/<code>/rms.db (SQLite)
 ```
 
 ## How a restaurant is created

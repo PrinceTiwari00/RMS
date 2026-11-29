@@ -9,8 +9,8 @@
  * the application is stopped, or accept that the app must be restarted to drop its
  * cached connection list (it opens the new database lazily on first request).
  */
-import { migrateControl } from "@/db/client";
-import { createTenant, publicTenant } from "@/server/tenant";
+import { isPostgres, migrateControl, schemaForScope } from "@/db/client";
+import { createTenant, publicTenant, tenantScope } from "@/server/tenant";
 import { platformAudit } from "@/server/platform";
 
 function arg(name: string): string | undefined {
@@ -57,4 +57,8 @@ const view = publicTenant(tenant);
 console.log(`[rms] restaurant created: ${view.name} (code ${view.code})`);
 console.log(`[rms] administrator: ${view.adminName} · PIN ${pin}`);
 console.log(`[rms] sign-in link: /login?restaurant=${encodeURIComponent(view.code)}`);
-console.log(`[rms] database: ${tenant.dbFile}`);
+console.log(
+  isPostgres()
+    ? `[rms] database schema: ${schemaForScope(tenantScope(tenant))}`
+    : `[rms] database: ${tenant.dbFile}`,
+);
