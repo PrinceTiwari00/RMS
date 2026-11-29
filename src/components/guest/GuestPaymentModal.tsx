@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { Button, Chip, Icon, Modal, Spinner, TextInput, toast } from "@/components/ui";
+import { PrintReceiptButton, ReceiptTicket, type ReceiptData } from "@/components/ReceiptTicket";
 import { formatMoney } from "@/domain/money";
 import type { TenderMethod } from "@/domain/checkout";
 import type { GuestOrderView, GuestReviewInfo, OrderSnapshot, TableGuest, TableSessionInfo } from "@/types";
@@ -273,10 +274,46 @@ export function GuestReceiptAndReview({
     }
   }
 
+  const paidItems = result.order.activeItems.map((line) => ({
+    name: line.name,
+    qty: line.quantity,
+    detail: line.modifiers.length ? line.modifiers.map((modifier) => modifier.name).join(" · ") : undefined,
+    amount: formatMoney(line.lineTotal),
+  }));
+
+  const receiptData: ReceiptData = {
+    restaurantName: data.restaurantName,
+    tagline: data.tagline,
+    address: data.address,
+    phone: data.phone,
+    panVat: data.settings.panVat,
+    website: data.settings.website,
+    logoDataUrl: data.settings.logoDataUrl,
+    footer: data.settings.receiptFooter || "Thank you for dining with us!",
+    stamp: result.paidInFull ? "PAID" : "PART PAID",
+    meta: [
+      { label: "Check", value: `#${result.order.checkNumber ?? "—"}` },
+      { label: "Table", value: data.tableLabel },
+      ...(result.order.guests > 0 ? [{ label: "Guests", value: String(result.order.guests) }] : []),
+      ...(currentGuest?.name ? [{ label: "Guest", value: currentGuest.name }] : []),
+    ],
+    ...(paidItems.length > 0 ? { items: paidItems } : { lines: result.receipt }),
+    totals: [
+      { label: "Subtotal", value: formatMoney(result.order.subtotal) },
+      ...(result.order.discount > 0 ? [{ label: "Discount", value: `− ${formatMoney(result.order.discount)}`, tone: "late" as const }] : []),
+      ...(result.order.vat !== 0 ? [{ label: "VAT", value: formatMoney(result.order.vat) }] : []),
+      ...(result.order.serviceCharge > 0 ? [{ label: "Service charge", value: formatMoney(result.order.serviceCharge) }] : []),
+      { label: "TOTAL", value: formatMoney(result.order.total), strong: true },
+      ...(result.order.tip > 0 ? [{ label: "Tip", value: formatMoney(result.order.tip) }] : []),
+      ...(result.paidAmount > 0 ? [{ label: "Paid", value: formatMoney(result.paidAmount), tone: "ok" as const }] : []),
+      ...(result.remainingDue > 0 ? [{ label: "Balance due", value: formatMoney(result.remainingDue), strong: true, tone: "late" as const }] : []),
+    ],
+  };
+
   return (
-    <main className="flex min-h-screen items-center justify-center bg-paper p-4">
-      <div className="card w-full max-w-md overflow-hidden">
-        <div className="bg-brand-500 px-6 py-7 text-center text-white">
+    <main className="flex min-h-screen items-center justify-center bg-paper p-3 py-6 sm:p-6">
+      <div className="card w-full max-w-lg overflow-hidden">
+        <div className="bg-brand-500 px-5 py-6 text-center text-white sm:px-6 sm:py-7">
           <span className="mx-auto flex size-14 items-center justify-center rounded-full bg-white/20">
             <Icon name="check" className="size-8" />
           </span>
@@ -295,33 +332,32 @@ export function GuestReceiptAndReview({
           )}
         </div>
 
-        <div className="space-y-4 p-5">
-          <div className="flex items-center justify-between text-sm">
+        <div className="space-y-4 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="font-bold text-ink">Check #{result.order.checkNumber ?? "—"}</span>
             <Chip tone={result.paidInFull ? "ok" : "warn"}>{result.paidInFull ? "PAID" : "PARTIAL"}</Chip>
           </div>
 
-          <dl className="tnum space-y-1.5 text-xs">
-            {result.receipt.map((row, index) => (
-              <div
-                key={`${row.label}-${index}`}
-                className={`flex justify-between gap-4 ${row.emphasis ? "border-t border-rule pt-2 text-sm font-black text-ink" : "text-ink-soft"}`}
-              >
-                <dt>{row.label}</dt>
-                <dd>{row.value}</dd>
-              </div>
-            ))}
-          </dl>
+          {/* The same ticket the counter prints, so a guest can keep or print it. */}
+          <div className="rounded-xl border border-rule bg-paper-sunken/50 p-2.5 sm:p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
+              <p className="text-caption font-black uppercase tracking-[0.08em] text-ink-faint">Your receipt</p>
+              <PrintReceiptButton data={receiptData} label="Print" size="sm" variant="soft" />
+            </div>
+            <div className="max-h-[360px] overflow-y-auto rounded-lg bg-white">
+              <ReceiptTicket data={receiptData} plain />
+            </div>
+          </div>
 
           {/* Email digital receipt */}
           <div className="rounded-xl border border-rule bg-paper p-3">
-            <p className="text-xs font-bold uppercase tracking-wider text-ink-faint">Digital receipt via email</p>
+            <p className="text-caption font-bold uppercase tracking-wider text-ink-faint">Digital receipt via email</p>
             {emailSentTo ? (
-              <p className="mt-1 text-xs font-bold text-ok">Sent to {emailSentTo} ✓</p>
+              <p className="mt-1 break-anywhere text-xs font-bold text-ok">Sent to {emailSentTo} ✓</p>
             ) : (
-              <div className="mt-2 flex gap-2">
+              <div className="mt-2 flex flex-col gap-2 sm:flex-row">
                 <TextInput value={email} onChange={setEmail} placeholder="you@example.com" className="flex-1" />
-                <Button variant="soft" size="sm" disabled={sendingEmail || !email.trim()} onClick={() => void sendEmail()}>
+                <Button variant="soft" size="sm" className="sm:w-auto" disabled={sendingEmail || !email.trim()} onClick={() => void sendEmail()}>
                   {sendingEmail ? "Sending…" : "Email"}
                 </Button>
               </div>
@@ -372,7 +408,7 @@ export function GuestReceiptAndReview({
               </div>
 
               {rating > 0 && (
-                <div className="mt-2.5 flex gap-2">
+                <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
                   <TextInput value={comment} onChange={setComment} placeholder="Add a quick note (optional)" className="flex-1" />
                   <Button variant="soft" size="sm" disabled={savingReview} onClick={() => void submitRating(rating)}>
                     {reviewSaved ? "Update" : "Save"}

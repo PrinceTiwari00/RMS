@@ -318,7 +318,8 @@ function TeamTable({
 
   return (
     <Card title="Team" subtitle="Clock someone out before deactivating them." icon="users" className="overflow-hidden">
-      <table className="w-full text-left text-xs">
+      <div className="scroll-x">
+      <table className="w-full min-w-[720px] text-left text-xs">
         <thead className="border-b border-rule text-caption uppercase tracking-[0.07em] text-ink-faint">
           <tr>
             <th className="px-2 py-2 font-bold">Employee</th>
@@ -382,6 +383,7 @@ function TeamTable({
           ))}
         </tbody>
       </table>
+      </div>
 
       {editingId && (
         <EditEmployee
@@ -679,7 +681,8 @@ function ActivityPanel({ entries }: { entries: AuditEntry[] }) {
   }
   return (
     <Card title="Recent administrative activity" icon="report" className="overflow-hidden">
-      <table className="w-full text-left text-xs">
+      <div className="scroll-x">
+      <table className="w-full min-w-[640px] text-left text-xs">
         <thead className="border-b border-rule text-caption uppercase tracking-[0.07em] text-ink-faint">
           <tr>
             <th className="px-2 py-2 font-bold">When</th>
@@ -699,6 +702,7 @@ function ActivityPanel({ entries }: { entries: AuditEntry[] }) {
           ))}
         </tbody>
       </table>
+      </div>
     </Card>
   );
 }

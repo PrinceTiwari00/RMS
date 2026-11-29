@@ -124,7 +124,7 @@ export default function ExecutivePage() {
   const foodDelta = kpis.foodCostPercent - previous.foodCostPercent;
 
   return (
-    <div className="flex flex-col gap-4 p-4">
+    <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-3">
         <div>
           <h1 className="text-[19px] font-extrabold text-ink">Executive Dashboard & Live Overview</h1>
