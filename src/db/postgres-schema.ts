@@ -712,6 +712,9 @@ CREATE TABLE IF NOT EXISTS business_days (
   opening_bank             BIGINT NOT NULL DEFAULT 0,
   opening_confirmed        BIGINT NOT NULL DEFAULT 0,
   opening_source_report_id TEXT,
+  carried_from_report_id   TEXT,
+  reopened_at              TEXT,
+  reopened_by              TEXT,
   expected_cash            BIGINT NOT NULL DEFAULT 0,
   counted_cash             BIGINT,
   variance                 BIGINT,
@@ -934,6 +937,9 @@ CREATE TABLE IF NOT EXISTS staff_notification_reads (
 ALTER TABLE business_days ADD COLUMN IF NOT EXISTS opening_bank BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE business_days ADD COLUMN IF NOT EXISTS opening_confirmed BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE business_days ADD COLUMN IF NOT EXISTS opening_source_report_id TEXT;
+ALTER TABLE business_days ADD COLUMN IF NOT EXISTS carried_from_report_id TEXT;
+ALTER TABLE business_days ADD COLUMN IF NOT EXISTS reopened_at TEXT;
+ALTER TABLE business_days ADD COLUMN IF NOT EXISTS reopened_by TEXT;
 ALTER TABLE business_days ADD COLUMN IF NOT EXISTS expected_bank BIGINT;
 ALTER TABLE business_days ADD COLUMN IF NOT EXISTS actual_bank BIGINT;
 ALTER TABLE business_days ADD COLUMN IF NOT EXISTS bank_variance BIGINT;
