@@ -11,7 +11,7 @@ Because SQLite stores all platform and restaurant databases on local disk (`RMS_
 3. Render automatically reads `render.yaml`:
    - **Runtime**: Node `22.22.3` (`.node-version`)
    - **Build Command**: `npm ci && npm run build`
-   - **Start Command**: `npm run start` (`scripts/start-standalone.sh`)
+   - **Start Command**: `npm run start` (`scripts/start-standalone.mjs`, binds to `0.0.0.0` and honors Render's `PORT`)
    - **Health Check**: `/api/health`
    - **Persistent Disk**: `1 GB` mounted at `/var/data` (`RMS_DATA_DIR=/var/data`)
    - **Generated Secrets**: `RMS_SECRET_KEY` and `RMS_SETUP_TOKEN`

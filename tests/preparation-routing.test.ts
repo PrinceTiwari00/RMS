@@ -34,7 +34,9 @@ describe("food and direct-serve routing",()=>{
   expect(()=>createMenuItem({name:"Unsafe price",price:Number.MAX_SAFE_INTEGER+1})).toThrow(/Price/);
  });
  it("does not show cooking time for direct items and measures food countdown in restaurant time",()=>{
-  vi.useFakeTimers();vi.setSystemTime(new Date("2026-11-28T12:00:00+05:45"));
+  // Keep the test on the fixture's currently-open business day. A fixed historical
+  // date can overlap a seeded closed day and make order creation fail before timing is tested.
+  vi.useFakeTimers();
   try{
    const direct=order([{menuItemId:drink}]);expect(estimatePrepTime(direct)).toEqual({totalSeconds:0,remainingSeconds:0});
    const meal=order([{menuItemId:food}]),initial=estimatePrepTime(meal);

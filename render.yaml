@@ -3,6 +3,8 @@ services:
     name: rms
     runtime: node
     plan: starter
+    # SQLite databases live on a single persistent disk; do not run multiple app instances.
+    numInstances: 1
     buildCommand: npm ci && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health
