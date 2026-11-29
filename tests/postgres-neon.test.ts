@@ -19,7 +19,7 @@ import {
   uuid,
   withTenant,
 } from "@/db/client";
-import { businessDateNow } from "@/domain/time";
+import { businessDateNow, shiftDate } from "@/domain/time";
 import { ensureDatabase } from "@/db/boot";
 import {
   DEMO_PLATFORM_EMAIL,
@@ -53,13 +53,19 @@ import {
   submitGuestReview,
 } from "@/server/engagement";
 import { createInventoryItem, getWaste, logWaste } from "@/server/inventory";
-import { executiveReport, getZReport, pmixReport } from "@/server/reports";
+import { closeBusinessDay, executiveReport, getZReport, pmixReport, reopenBusinessDay } from "@/server/reports";
 import { tipPayoutByServer } from "@/server/checkout";
 import { buildMetrics } from "@/server/state";
 import { notificationFeed, notifyStaff, readNotification } from "@/server/notifications";
 import { setAvailableStock, stockAdjustmentSection } from "@/server/stock-adjustments";
 import { addDayBookEntry, dayBookReport, voidDayBookEntry } from "@/server/daybook";
-import { openReconciliationDay, reconciliationReport } from "@/server/reconciliation";
+import { CASH_DENOMINATIONS } from "@/domain/reconciliation";
+import {
+  openReconciliationDay,
+  reconciliationReport,
+  reviewReconciliation,
+  saveReconcileDraft,
+} from "@/server/reconciliation";
 import { attendanceReport, saveAttendancePreferences } from "@/server/attendance";
 import { copyPreviousWeek, coverageForDate, getSchedule, publishWeek } from "@/server/labor";
 import { kitchenDisplay } from "@/server/kitchen-display";
@@ -477,6 +483,112 @@ describe("Neon / PostgreSQL integration (DATABASE_URL over pg Pool)", () => {
         expect(queued).toBeTruthy();
         decideVisitRequest(queued.id, true, manager);
       }
+    });
+  }, 60_000);
+  it("closes, reopens and re-closes a business day on PostgreSQL", () => {
+    // `business_days` gained `carried_from_report_id`, `reopened_at` and
+    // `reopened_by` in SQLite, but they were never added to the PostgreSQL
+    // schema, so `POST /api/reports/zreport/close` failed with a 500 on Neon.
+    // A blank tenant keeps the day closeable without demo history in the way.
+    const { tenant } = createTenant({
+      name: "Close Day Cafe",
+      code: "close-day-cafe",
+      adminName: "Recon Manager",
+      adminPin: "4321",
+      plan: "standard",
+      starter: "blank",
+    });
+
+    withTenant(tenantScope(tenant), () => {
+      const manager = signInWithPin("4321", false).user;
+      const closeDate = businessDateNow();
+      openReconciliationDay(closeDate, { cash: "1000", bank: "2000" }, manager);
+      const closeCounts = CASH_DENOMINATIONS.map((row) => ({ denomination: row.label, counted: 0 }));
+
+      const draft = saveReconcileDraft(
+        closeDate,
+        { counts: closeCounts, bankActual: "2000" },
+        reconciliationReport(closeDate).draftRevision,
+        manager,
+      );
+      const input = { counts: closeCounts, bankActual: "2000", revision: draft.draftRevision };
+      const review = reviewReconciliation(closeDate, input, manager);
+      const closed = closeBusinessDay(
+        closeDate,
+        {
+          ...input,
+          reviewToken: review.reviewToken,
+          reviewed: true,
+          bankConfirmed: true,
+          varianceReviewed: true,
+          requestId: uuid(),
+        },
+        manager,
+      );
+      expect(closed.status).toBe("closed");
+
+      const closedRow = get<{ reopened_at: string | null; reopened_by: string | null }>(
+        "SELECT reopened_at, reopened_by FROM business_days WHERE business_date = ?",
+        closeDate,
+      );
+      expect(closedRow?.reopened_at).toBeNull();
+      expect(closedRow?.reopened_by).toBeNull();
+
+      // The closing balances carry into the next business day.
+      const nextDay = get<{ opening_source_report_id: string | null }>(
+        "SELECT opening_source_report_id FROM business_days WHERE business_date = ?",
+        shiftDate(closeDate, 1),
+      );
+      expect(nextDay?.opening_source_report_id).toBeTruthy();
+
+      // Reopening supersedes the active report and withdraws the carryover.
+      const reopened = reopenBusinessDay(
+        closeDate,
+        { reason: "Bank statement arrived late", requestId: uuid() },
+        manager,
+      );
+      expect(reopened).toMatchObject({ status: "open", reopenedBy: manager.name });
+      expect(reopened.superseded).toHaveLength(1);
+
+      const reopenedRow = get<{ reopened_at: string | null; reopened_by: string | null }>(
+        "SELECT reopened_at, reopened_by FROM business_days WHERE business_date = ?",
+        closeDate,
+      );
+      expect(reopenedRow?.reopened_at).toBeTruthy();
+      expect(reopenedRow?.reopened_by).toBe(manager.name);
+      expect(
+        get<{ opening_source_report_id: string | null }>(
+          "SELECT opening_source_report_id FROM business_days WHERE business_date = ?",
+          shiftDate(closeDate, 1),
+        )?.opening_source_report_id,
+      ).toBeNull();
+
+      // ...and the day closes again, replacing rather than duplicating.
+      const again = saveReconcileDraft(
+        closeDate,
+        { counts: closeCounts, bankActual: "2000" },
+        reconciliationReport(closeDate).draftRevision,
+        manager,
+      );
+      const againInput = { counts: closeCounts, bankActual: "2000", revision: again.draftRevision };
+      const againReview = reviewReconciliation(closeDate, againInput, manager);
+      expect(
+        closeBusinessDay(
+          closeDate,
+          {
+            ...againInput,
+            reviewToken: againReview.reviewToken,
+            reviewed: true,
+            bankConfirmed: true,
+            varianceReviewed: true,
+            requestId: uuid(),
+          },
+          manager,
+        ).status,
+      ).toBe("closed");
+      expect(
+        all("SELECT rowid FROM z_reports WHERE business_date = ? AND superseded_at IS NULL", closeDate),
+      ).toHaveLength(1);
     });
   }, 60_000);
 });
