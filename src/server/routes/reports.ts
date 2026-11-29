@@ -99,11 +99,14 @@ route("POST", "reports/zreport/close", "reports.zreport", ({ body, user }) => {
   return { report: closeBusinessDay(date, body, user), serverTime: Date.now() };
 });
 
-/** Compatibility endpoint: destructive reopen is refused with correction instructions. */
+/**
+ * Reopen a day closed by mistake. The replaced closing stays on record as a
+ * superseded report, and the next close replaces it as the active one.
+ */
 route("POST", "reports/zreport/reopen", "reports.zreport", ({ body, user }) => {
   const date = str(body, "date", businessDateNow());
-  reopenBusinessDay(date, user);
-  return { report: getZReport(date), day: getBusinessDay(date) };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw badRequest("Date must be YYYY-MM-DD");
+  return { report: reopenBusinessDay(date, { reason: body.reason, requestId: body.requestId }, user), day: getBusinessDay(date), serverTime: Date.now() };
 });
 
 /** Open the till for a date (idempotent) and report the float in use. */

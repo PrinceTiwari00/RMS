@@ -7,7 +7,7 @@ import { all, get, resetConnection, run, scalar, withTenant } from "@/db/client"
 import { seedIfEmpty } from "@/db/seed";
 import { dayBookAmount, dayBookCsvCell, validDayBookDate } from "@/domain/daybook";
 import { addDayBookEntry, dayBookCsv, dayBookReport, voidDayBookEntry, type DayBookInput } from "@/server/daybook";
-import { buildZReport, closeBusinessDay, ensureBusinessDay, expectedDrawer, reopenBusinessDay } from "@/server/reports";
+import { buildZReport, closeBusinessDay, ensureBusinessDay, expectedDrawer } from "@/server/reports";
 import { getStaff, signInWithPin } from "@/server/staff";
 import { dispatch } from "@/server/router";
 import { reconciliationReport, reviewReconciliation } from "@/server/reconciliation";
@@ -144,16 +144,16 @@ describe("Day Book accounting", () => {
     expect(closed.cash).toMatchObject({ countedCash: 140000, expectedCash: 140000, variance: 0 });
     expect(buildZReport(date).cash).toEqual(closed.cash);
   });
-  it("preserves closed dates and reports while allowing a harmless successful entry retry", () => {
+  it("keeps a closed date frozen until it is reopened, then allows the correction", () => {
     const payload = input({ amount: "100" });
     const entry = addDayBookEntry(payload, manager);
     closeReviewedDay();
     expect(dayBookReport(date).dayStatus).toBe("closed");
     expect(() => addDayBookEntry(input(), manager)).toThrow(/closed/);
     expect(() => voidDayBookEntry(entry.id, "Correction", manager)).toThrow(/closed/);
+    // A request that already succeeded stays replayable even after closing.
     expect(addDayBookEntry(payload, manager).id).toBe(entry.id);
     const frozen=get<{payload:string}>("SELECT payload FROM z_reports WHERE business_date=?",date)!.payload;
-    expect(()=>reopenBusinessDay(date, manager)).toThrow(/permanent/);
     expect(()=>voidDayBookEntry(entry.id, "Correction after closing", manager)).toThrow(/closed/);
     expect(get<{payload:string}>("SELECT payload FROM z_reports WHERE business_date=?",date)!.payload).toBe(frozen);
     expect(dayBookReport(date).totals.income).toBe(10000);

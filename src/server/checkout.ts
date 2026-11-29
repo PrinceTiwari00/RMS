@@ -17,7 +17,7 @@ import { emitEvent } from "@/server/events";
 import { getSettings } from "@/server/settings";
 import { requireOrder, getOrder } from "@/server/orders";
 import { deductForOrder } from "@/server/inventory";
-import { buildSplit, summarizeTenders, paymentCategory, type SplitMode, type Tender, type TenderMethod } from "@/domain/checkout";
+import { summarizeTenders, paymentCategory, type Tender, type TenderMethod } from "@/domain/checkout";
 import { orderRequest } from "@/server/order-requests";
 import { buildEmvQr } from "@/domain/qr";
 import QRCode from "qrcode";
@@ -31,7 +31,6 @@ export interface RecordedTender extends Tender {
 import { priceOrder } from "@/domain/pricing";
 import { businessDateNow, nowStamp } from "@/domain/time";
 import type { OrderSnapshot, SessionUser } from "@/types";
-import type { SplitBucket } from "@/domain/checkout";
 
 /** Store-and-forward risk cap for offline card authorisations. */
 export function offlineExposure(): { held: number; limit: number; available: number } {
@@ -40,29 +39,6 @@ export function offlineExposure(): { held: number; limit: number; available: num
     get<{ total: number }>("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE status = 'stored'")?.total ?? 0,
   );
   return { held, limit: settings.storeForwardLimit, available: Math.max(0, settings.storeForwardLimit - held) };
-}
-
-export interface SplitPreview {
-  mode: SplitMode;
-  buckets: SplitBucket[];
-  totals: OrderSnapshot;
-}
-
-/** Live split preview for the checkout screen — nothing is written. */
-export function previewSplit(orderId: string, mode: SplitMode): SplitPreview {
-  const order = requireOrder(orderId);
-  const buckets = buildSplit(
-    order.activeItems.map((line) => ({
-      id: line.id,
-      name: line.name,
-      quantity: line.quantity,
-      seat: line.seat || 1,
-      amount: line.lineTotal,
-    })),
-    mode,
-    { vat: order.vat, serviceCharge: order.serviceCharge, discount: order.discount },
-  );
-  return { mode, buckets, totals: order };
 }
 
 export interface CloseInput {

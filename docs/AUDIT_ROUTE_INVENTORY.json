@@ -1117,12 +1117,6 @@
     },
     {
       "method": "GET",
-      "pattern": "/orders/:id/split",
-      "permission": "pos.split",
-      "isPublic": false
-    },
-    {
-      "method": "GET",
       "pattern": "/orders/:id/payment-qr",
       "permission": "pos.checkout",
       "isPublic": false
@@ -1911,7 +1905,8 @@
       "method": "POST",
       "pattern": "/reports/zreport/reopen",
       "permission": "reports.zreport",
-      "isPublic": false
+      "isPublic": false,
+      "note": "Reopens a day closed by mistake; the replaced Z Report is kept as superseded history."
     },
     {
       "method": "POST",

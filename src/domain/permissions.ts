@@ -16,7 +16,6 @@ export const PERMISSIONS = {
   "pos.void": "Void items (audited)",
   "pos.discount": "Apply discounts (audited)",
   "pos.checkout": "Take payment and close a check",
-  "pos.split": "Split checks",
   "host.seat": "Approve QR visits and manage table service",
 
   // Back of house
@@ -51,7 +50,7 @@ export type Permission = keyof typeof PERMISSIONS;
 export const PERMISSION_GROUPS: { label: string; permissions: Permission[] }[] = [
   {
     label: "Front of house",
-    permissions: ["pos.open", "pos.send", "pos.serve", "pos.fire", "pos.void", "pos.discount", "pos.checkout", "pos.split", "host.seat"],
+    permissions: ["pos.open", "pos.send", "pos.serve", "pos.fire", "pos.void", "pos.discount", "pos.checkout", "host.seat"],
   },
   { label: "Back of house", permissions: ["kds.view", "kds.ready"] },
   {
@@ -89,7 +88,6 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
       "pos.serve",
       "pos.fire",
       "pos.checkout",
-      "pos.split",
       "host.seat",
       "kds.view",
     ],
@@ -98,7 +96,7 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     name: "cashier",
     title: "Cashier",
     hourlyRate: 24000,
-    permissions: ["pos.open", "pos.send", "pos.checkout", "pos.split", "pos.discount", "kds.view"],
+    permissions: ["pos.open", "pos.send", "pos.checkout", "pos.discount", "kds.view"],
   },
   {
     name: "host",
@@ -118,7 +116,6 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
       "pos.void",
       "pos.discount",
       "pos.checkout",
-      "pos.split",
       "host.seat",
       "kds.view",
       "kds.ready",

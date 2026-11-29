@@ -105,7 +105,7 @@ order or attach to the next party after the table is cleaned. Paid/reset tables
 reject joins, orders and waiter calls rather than automatically opening a visit.
 
 Verification: **123 tests passed**, including counter settlement, stale guest
-requests, table reuse, split/full QR payment and rollback notifications. Production
+requests, table reuse, full and partial QR payment and rollback notifications. Production
 build/type validation and an isolated standalone HTTP + SSE test passed. Browser
 visual testing was unavailable.
 

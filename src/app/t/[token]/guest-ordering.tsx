@@ -8,7 +8,7 @@
  * - 03 Order: Instant numbered table ticket (`T5 · #1007`, `Sent to staff ✓`)
  * - 05 Wait: Live circular countdown ring, 3-step stepper, Wi-Fi copy, Rewards, Spice Quiz
  * - 06 Call: `Need something?` waiter call + quick chips (`Water`, `Napkins`, `Bill`, `Cutlery`)
- * - 08 Pay: Itemized bill, equal 1-4 ways split, dynamic tip presets
+ * - 08 Pay: Itemized bill, dynamic tip presets, wallet QR
  * - 09 Review: PAID digital receipt, email receipt dispatch, 1-tap 5-star review
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -570,7 +570,7 @@ export function GuestOrdering({ token }: { token: string }) {
             ))}
           </div>
           <div>
-            <p className="label">Your display name (for split bills & quiz)</p>
+            <p className="label">Your display name (for seat tracking & quiz)</p>
             <div className="flex gap-2">
               <TextInput value={guestNameInput} onChange={setGuestNameInput} placeholder="e.g. Aman" className="flex-1" />
               <Button variant="primary" size="md" onClick={() => void updateGuestName()}>Save</Button>
@@ -608,7 +608,6 @@ export function GuestOrdering({ token }: { token: string }) {
           token={token}
           tableLabel={data.tableLabel}
           order={order}
-          session={session}
           currentGuest={currentGuest}
           paymentQr={data.paymentQr}
           tenders={data.tenders}

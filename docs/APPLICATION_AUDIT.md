@@ -16,14 +16,14 @@ The tenant database had **63 tables**, a successful `PRAGMA integrity_check`, no
 
 No Critical issue involving demonstrated current data corruption or an authentication bypass was confirmed. The following reproducible defects were fixed. Severity describes their initial impact; it does not mean every browser interaction has been certified afterward.
 
-### High — malformed query strings silently ignored filters and checkout split mode
+### High — malformed query strings silently ignored filters
 
 - **Files/features:** inventory, executive, Product Mix, recipe costing, supplier orders, waste/counts, host, prep and checkout client pages.
-- **Reproduce:** their calls combined an explicit `?` with `qs()`/`rangeQuery()`, which already returns `?`. For example, `inventory??health=out` parses a key named `?health`; the backend's `health` parameter is absent. The same construction affected split-mode selection and modifier-component removal.
-- **Expected:** selected health, date/range, party, supplier status, split mode and modifier IDs reach the registered backend parameter unchanged.
+- **Reproduce:** their calls combined an explicit `?` with `qs()`/`rangeQuery()`, which already returns `?`. For example, `inventory??health=out` parses a key named `?health`; the backend's `health` parameter is absent. The same construction affected modifier-component removal.
+- **Expected:** selected health, date/range, party, supplier status and modifier IDs reach the registered backend parameter unchanged.
 - **Actual:** the first parameter fell back to its default; results or mutations could target the wrong selection despite an HTTP 200.
 - **Fix:** removed the redundant query delimiter at 14 call sites across nine pages. The query helper and backend contracts remain unchanged.
-- **Verification:** initial/final loaded-page requests were captured against real cloned database APIs; final requests contain no double delimiter. Inventory's regression test checks the parsed `health` parameter. Existing order/payment/stock regressions and real HTTP checkout workflows passed. Interactive split selection still needs browser testing.
+- **Verification:** initial/final loaded-page requests were captured against real cloned database APIs; final requests contain no double delimiter. Inventory's regression test checks the parsed `health` parameter. Existing order/payment/stock regressions and real HTTP checkout workflows passed.
 
 ### High — four-digit auto-submit intercepted six-digit staff PINs
 
@@ -149,7 +149,6 @@ This list is relative to the source snapshot at audit start, excluding earlier u
 - `src/app/(staff)/admin/recipes/page.tsx` — query requests and API failure display.
 - `src/app/(staff)/admin/vendors/page.tsx` — query requests and API failure display.
 - `src/app/(staff)/admin/waste/page.tsx` — query requests and log/count/reconciliation failure display.
-- `src/app/(staff)/checkout/[orderId]/checkout-view.tsx` — split-mode query request.
 - `src/app/(staff)/floor/page.tsx` — API failure display.
 - `src/app/(staff)/host/page.tsx` — party/estimate requests and API failure display.
 - `src/app/(theatre)/expo/page.tsx` — API failure display.

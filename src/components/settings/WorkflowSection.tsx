@@ -146,7 +146,7 @@ export function WorkflowSection({ draft, onChange, onChangeMany, canEdit }: Sett
                   [draft.operating_mode === "bar_nightclub" ? "host" : "table", draft.operating_mode === "bar_nightclub" ? "Open a named tab" : "Assign a table", `${draft.guests || "Guest"} details stay with the check`],
                   ["pos", "Add dishes & rounds", "Open check remains editable"],
                   ["kitchen", "Course & prepare", "KDS tracks every station"],
-                  ["receipt", "Print bill & settle", "Split by seat, item or evenly"],
+                  ["receipt", "Print bill & settle", "One check, paid in one or more tenders"],
                 ]
             ).map(([icon, title, detail], index, steps) => (
               <div key={title} className="relative flex gap-3 pb-4 last:pb-0">
@@ -227,7 +227,7 @@ export function WorkflowSection({ draft, onChange, onChangeMany, canEdit }: Sett
         </Panel>
 
         <div className="flex flex-col gap-4">
-          <Panel title="Guest seat tracking" description="Make split checks faster and more accurate at larger tables." icon="split">
+          <Panel title="Guest seat tracking" description="Let guests pick a seat so items land on the right cover." icon="table">
             <ToggleRow
               title="Require seat assignment"
               description="Staff must assign each line to a guest seat once the table reaches the threshold."

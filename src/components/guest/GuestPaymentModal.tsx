@@ -33,7 +33,6 @@ export function GuestPaymentModal({
   token,
   tableLabel,
   order,
-  session,
   currentGuest,
   paymentQr,
   tenders,
@@ -45,7 +44,6 @@ export function GuestPaymentModal({
   token: string;
   tableLabel: string;
   order: OrderSnapshot;
-  session: TableSessionInfo | null;
   currentGuest: TableGuest | null;
   paymentQr: string;
   tenders: { id: TenderMethod; label: string; icon: string }[];
@@ -56,8 +54,6 @@ export function GuestPaymentModal({
   const paymentRequest = useRef<{fingerprint:string;id:string}|null>(null);
   const paymentLock = useRef(false);
   const [tipPercent, setTipPercent] = useState(0);
-  const [splitWays, setSplitWays] = useState(1);
-  const [payMode, setPayMode] = useState<"share" | "full">("share");
   const [email, setEmail] = useState("");
   const [due, setDue] = useState<DueResponse | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,9 +63,6 @@ export function GuestPaymentModal({
     let live = true;
     setMethod("bank");
     setTipPercent(0);
-    const defaultWays = Math.min(4, Math.max(1, session?.guests.length ?? 1));
-    setSplitWays(defaultWays);
-    setPayMode("share");
     setDue(null);
     void api
       .get<DueResponse>(`guest/${token}/due`)
@@ -80,33 +73,15 @@ export function GuestPaymentModal({
     return () => {
       live = false;
     };
-  }, [open, token, order.id, session?.guests.length]);
+  }, [open, token, order.id]);
 
   const tipPresets = useMemo(() => [0, 5, 10, 15], []);
 
   const remainingDue = due?.due ?? 0;
   const totalBill = due?.total ?? order.total;
-  const baseShare = splitWays > 1 ? Math.ceil(remainingDue / splitWays) : remainingDue;
-  const payBase = payMode === "full" || splitWays === 1 ? remainingDue : Math.min(remainingDue, baseShare);
+  const payBase = remainingDue;
   const tipAmount = Math.round((payBase * tipPercent) / 100);
   const totalWithTip = payBase + tipAmount;
-
-  const shareCards = useMemo(() => {
-    const people = session?.guests ?? [];
-    const totalRemainingWithTip = remainingDue + Math.round((remainingDue * tipPercent) / 100);
-    return Array.from({ length: splitWays }, (_, idx) => {
-      const guest = people[idx];
-      const base = Math.floor(totalRemainingWithTip / splitWays);
-      const rem = idx === splitWays - 1 ? totalRemainingWithTip - base * splitWays : 0;
-      return {
-        key: guest?.id ?? `guest-${idx}`,
-        initials: guest?.initials ?? `G${idx + 1}`,
-        name: guest?.name ?? `Guest ${idx + 1}`,
-        color: guest?.color ?? ["#e85a2a", "#3d6ea8", "#0f6f66", "#8a5aa8"][idx % 4],
-        share: base + rem,
-      };
-    });
-  }, [session?.guests, splitWays, remainingDue, tipPercent]);
 
   return (
     <Modal open={open} onClose={onClose} title="Your bill" subtitle={`${tableLabel} · Check #${order.checkNumber ?? "—"}`} width="max-w-xl">
@@ -135,58 +110,6 @@ export function GuestPaymentModal({
               <span className="tnum text-xl font-black text-ink">{formatMoney(remainingDue)}</span>
             </div>
           </div>
-
-          {/* Equal Split Selector */}
-          <div>
-            <p className="label">SPLIT</p>
-            <div className="grid grid-cols-4 gap-2">
-              {[1, 2, 3, 4].map((ways) => (
-                <button
-                  key={ways}
-                  type="button"
-                  onClick={() => setSplitWays(ways)}
-                  className={`btn !px-2 !text-xs ${splitWays === ways ? "btn-primary" : "btn-soft"}`}
-                >
-                  {ways === 1 ? "1" : `${ways} ways`}
-                </button>
-              ))}
-            </div>
-            {splitWays > 1 && (
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {shareCards.map((card) => (
-                  <div key={card.key} className="rounded-xl border border-rule bg-paper-raised p-2.5 text-center">
-                    <span
-                      className="mx-auto flex size-7 items-center justify-center rounded-full text-xs font-black text-white"
-                      style={{ background: card.color }}
-                    >
-                      {card.initials}
-                    </span>
-                    <p className="mt-1 truncate text-caption font-bold uppercase tracking-wider text-ink-faint">{card.name}</p>
-                    <p className="tnum text-sm font-black text-ink">{formatMoney(card.share)}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {splitWays > 1 && (
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setPayMode("share")}
-                className={`btn !text-xs ${payMode === "share" ? "btn-primary" : "btn-soft"}`}
-              >
-                Pay my share ({formatMoney(payBase)})
-              </button>
-              <button
-                type="button"
-                onClick={() => setPayMode("full")}
-                className={`btn !text-xs ${payMode === "full" ? "btn-primary" : "btn-soft"}`}
-              >
-                Pay full remaining ({formatMoney(remainingDue)})
-              </button>
-            </div>
-          )}
 
           {/* Tip Presets */}
           <div>
@@ -237,12 +160,10 @@ export function GuestPaymentModal({
             </div>
           )}
 
-          {(payMode === "full" || splitWays === 1) && (
-            <div>
-              <p className="label">Email PAID receipt (optional)</p>
-              <TextInput value={email} onChange={setEmail} placeholder="name@example.com" />
-            </div>
-          )}
+          <div>
+            <p className="label">Email PAID receipt (optional)</p>
+            <TextInput value={email} onChange={setEmail} placeholder="name@example.com" />
+          </div>
 
           <p className={`flex items-start gap-2 rounded-xl px-3 py-2 text-xs ${demoMode ? "bg-warn-soft text-warn" : "bg-info-soft text-info"}`}>
             <Icon name="alert" className="mt-0.5 size-4 shrink-0" />
@@ -259,7 +180,7 @@ export function GuestPaymentModal({
             onClick={() => {
               if (paymentLock.current) return;
               paymentLock.current = true;
-              const fingerprint = JSON.stringify({orderId:order.id,method,payBase,tipAmount,splitWays,payMode,email});
+              const fingerprint = JSON.stringify({orderId:order.id,method,payBase,tipAmount,email});
               if (paymentRequest.current?.fingerprint!==fingerprint) paymentRequest.current={fingerprint,id:crypto.randomUUID()};
               setBusy(true);
               void api
@@ -269,10 +190,7 @@ export function GuestPaymentModal({
                   method,
                   amount: payBase,
                   tip: tipAmount,
-                  label:
-                    splitWays > 1 && payMode === "share"
-                      ? `${currentGuest?.name || "Guest"} · Split 1/${splitWays}`
-                      : `${currentGuest?.name || tableLabel} · QR`,
+                  label: `${currentGuest?.name || tableLabel} · QR`,
                   guestId: currentGuest?.id ?? null,
                   guestName: currentGuest?.name ?? "",
                   email: email.trim(),

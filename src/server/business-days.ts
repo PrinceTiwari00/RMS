@@ -1,4 +1,4 @@
-import { get, run, tx, uuid } from "@/db/client";
+import { all, get, run, tx, uuid } from "@/db/client";
 import { validDayBookDate } from "@/domain/daybook";
 import { nowStamp } from "@/domain/time";
 import { getSettings } from "@/server/settings";
@@ -11,11 +11,23 @@ export interface BusinessDayRow {
   opening_confirmed: number; opening_source_report_id: string | null;
   expected_cash: number; counted_cash: number | null; variance: number | null; expected_bank: number | null; actual_bank: number | null; bank_variance: number | null;
   status: string; notes: string; closed_by: string | null; closed_by_id: string | null; reconcile_draft: string | null; reconcile_revision: number;
+  carried_from_report_id: string | null; reopened_at: string | null; reopened_by: string | null;
 }
 export function assertBusinessDate(date: string) { if (!validDayBookDate(date)) throw badRequest("Choose a valid business date in YYYY-MM-DD format"); }
 export function businessDayRow(date: string) { return get<BusinessDayRow>("SELECT * FROM business_days WHERE business_date=?", date); }
+/**
+ * The Z reports that a reopen kept. A business date has at most one active
+ * (`superseded_at IS NULL`) report; earlier ones stay readable as history and
+ * record why their figures were replaced.
+ */
+export function supersededReports(date: string) {
+  return all<{ id: string; payload: string; superseded_at: string; superseded_by: string | null; superseded_reason: string }>(
+    "SELECT id,payload,superseded_at,superseded_by,superseded_reason FROM z_reports WHERE business_date=? AND superseded_at IS NOT NULL ORDER BY superseded_at,rowid",
+    date,
+  );
+}
 export function proposedOpening(date: string) {
-  const previous = get<{id:string;payload:string}>("SELECT id,payload FROM z_reports WHERE business_date < ? ORDER BY business_date DESC,generated_at DESC,rowid DESC LIMIT 1", date);
+  const previous = get<{id:string;payload:string}>("SELECT id,payload FROM z_reports WHERE business_date < ? AND superseded_at IS NULL ORDER BY business_date DESC,generated_at DESC,rowid DESC LIMIT 1", date);
   if (previous) {
     const report = JSON.parse(previous.payload) as ZReport;
     if (report.reconciliation?.cash.actual !== null && report.reconciliation?.bank?.actual !== null && report.reconciliation?.bank?.actual !== undefined) {

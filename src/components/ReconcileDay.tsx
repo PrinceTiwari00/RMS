@@ -14,8 +14,16 @@ import type { ReconcileBalance, ReconcileResponse, ReconciliationReport } from "
 interface Draft { counts: Record<string,string>; bankActual: string; notes: string }
 interface Mutation { report: ReconciliationReport; serverTime: number }
 const rupees = (value: number | null) => value === null ? "" : moneyRupees(value);
+/** A denomination the counter has not touched yet counts as zero, per the form. */
+const shownCount = (value: string | undefined) => value === undefined || value === "" ? "0" : value;
+/** ...and zero is what gets sent: a blank row would otherwise stay unconfirmed. */
+const sentCount = (report: ReconciliationReport,rowLabel: string,value: string | undefined) => {
+  // A closed day renders its saved figures, not the draft, so never overwrite them.
+  if (report.status === "closed") return value ?? "";
+  return value === undefined || value.trim() === "" ? "0" : value;
+};
 function fromReport(report: ReconciliationReport): Draft { return {counts:Object.fromEntries(report.counts.map(row=>[row.label,row.counted===null?"":String(row.counted)])),bankActual:rupees(report.bank?.actual??null),notes:report.notes}; }
-function payload(report: ReconciliationReport,draft:Draft) { return {date:report.date,counts:report.counts.map(row=>({denomination:row.label,counted:draft.counts[row.label]??""})),bankActual:draft.bankActual,notes:draft.notes}; }
+function payload(report: ReconciliationReport,draft:Draft) { return {date:report.date,counts:report.counts.map(row=>({denomination:row.label,counted:sentCount(report,row.label,draft.counts[row.label])})),bankActual:draft.bankActual,notes:draft.notes}; }
 const blank = (value:number|null|undefined) => value===null||value===undefined ? "—" : formatMoney(value);
 
 export default function ReconcileDay() {
@@ -32,7 +40,7 @@ export default function ReconcileDay() {
   if(!authorized)return <div className="p-6"><h1 className="text-xl font-bold">Reconcile Day / Z Report</h1><p className="mt-3 text-ink-soft">Report permission is required.</p></div>;
   return <div className="space-y-5 p-4 lg:p-6">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule pb-4">
-      <div><h1 className="text-xl font-bold text-ink">Reconcile Day / Z Report</h1>{report&&<p className="mt-1 text-sm text-ink-soft">{report.date} · {report.status==="closed"?"Closed":report.openingConfirmed?"Open":"Confirm opening balances"}</p>}</div>
+      <div><h1 className="text-xl font-bold text-ink">Reconcile Day / Z Report</h1>{report&&<p className="mt-1 text-sm text-ink-soft">{report.date} · {report.status==="closed"?"Closed":report.reopenedAt?"Reopened":report.openingConfirmed?"Open":"Confirm opening balances"}</p>}</div>
       <div className="flex flex-wrap items-center gap-2">
         <label className="text-xs font-semibold text-ink-soft">Business date<input className="field mt-1 !w-auto" type="date" value={date||data?.report.date||""} onChange={event=>{setDate(event.target.value);setPatch(null);}} /></label>
         {data&&<label className="text-xs font-semibold text-ink-soft">Previous Z Reports<select className="field mt-1 max-w-48" value="" onChange={event=>{if(event.target.value){setDate(event.target.value);setPatch(null);}}}><option value="">Select a closed date</option>{data.dates.filter(row=>row.status==="closed").map(row=><option key={row.date} value={row.date}>{row.date}</option>)}</select></label>}
@@ -57,6 +65,8 @@ export function ReconcileView({report,currentDate,onReport,onReload,onSelectDate
   const [actionError,setActionError]=useState<string|null>(null);
   const [reviewed,setReviewed]=useState(false),[bankConfirmed,setBankConfirmed]=useState(false),[varianceReviewed,setVarianceReviewed]=useState(false);
   const [voiding,setVoiding]=useState<DayBookEntry|null>(null),[voidReason,setVoidReason]=useState(""),[voidBusy,setVoidBusy]=useState(false);
+  const [reopening,setReopening]=useState(false),[reopenReason,setReopenReason]=useState(""),[reopenError,setReopenError]=useState<string|null>(null),[reopenBusy,setReopenBusy]=useState(false);
+  const reopenKey=useRef("");
   const closed=report.status==="closed",writable=report.status==="open"&&report.date<=currentDate&&report.openingConfirmed;
   const fingerprint=JSON.stringify(draft),dirty=fingerprint!==saved;
   const parsed=useMemo(()=>{try{return {data:readReconcileDraft(payload(report,draft)),error:null};}catch(caught){return {data:null,error:errorMessage(caught)};}},[report,draft]);
@@ -80,12 +90,14 @@ export function ReconcileView({report,currentDate,onReport,onReload,onSelectDate
   function edit(next:Partial<Draft>){setDraft(previous=>({...previous,...next}));setSaveError(null);}
   const physical=closed?report.cash.actual:parsed.data?.counts.every(row=>row.counted!==null)?parsed.data.physicalCash:null;
   const actualBank=closed?report.bank?.actual??null:parsed.data?.bankActual??null;
+  // Zeros on screen are a starting point, not a count. The cash variance stays
+  // unconfirmed until the operator has entered a real drawer figure.
   const cash={...report.cash,actual:physical,variance:physical===null?null:physical-report.cash.expected};
   const bank=report.bank?{...report.bank,actual:actualBank,variance:actualBank===null?null:actualBank-report.bank.expected}:null;
   async function beginReview(){
     if(actionRunning.current||savingRef.current)return;
     setActionError(null);
-    if(parsed.error||!parsed.data?.complete){setActionError(parsed.error||"Enter every denomination count, including zero, and the actual Bank / Online balance before reviewing.");return;}
+    if(parsed.error||!parsed.data?.complete){setActionError(parsed.error||"Enter the actual Bank / Online balance before reviewing.");return;}
     if(blocked){setActionError(report.earlierOpenDay?`Close ${report.earlierOpenDay} first. Its actual balances must carry forward before this day can close.`:"Settle open tickets, resolve pending payments and review unclassified transactions before closing.");return;}
     actionRunning.current=true;setReviewing(true);
     try{
@@ -94,34 +106,52 @@ export function ReconcileView({report,currentDate,onReport,onReload,onSelectDate
     }catch(caught){setActionError(errorMessage(caught));onReload();}finally{actionRunning.current=false;setReviewing(false);}
   }
   async function closeDay(){if(actionRunning.current||!review)return;actionRunning.current=true;setClosing(true);setActionError(null);try{const result=await api.post<{report:{reconciliation:ReconciliationReport};serverTime:number}>("reports/zreport/close",{...payload(review,draft),revision:review.draftRevision,reviewToken:review.reviewToken,reviewed,bankConfirmed,varianceReviewed,requestId:closeKey.current});onReport({report:result.report.reconciliation,serverTime:result.serverTime});setReview(null);toast("Business day closed. Actual closing balances carried forward.","ok");onReload();}catch(caught){setActionError(errorMessage(caught));if(caught instanceof ApiError&&caught.status===409)setReview(null);onReload();}finally{actionRunning.current=false;setClosing(false);}}
+  async function reopenDay(){
+    if(actionRunning.current||reopenBusy)return;
+    actionRunning.current=true;setReopenBusy(true);setReopenError(null);
+    try{
+      if(!reopenKey.current)reopenKey.current=crypto.randomUUID();
+      const result=await api.post<{report:ReconciliationReport;serverTime:number}>("reports/zreport/reopen",{date:report.date,reason:reopenReason.trim(),requestId:reopenKey.current});
+      onReport({report:result.report,serverTime:result.serverTime});setReopening(false);setReopenReason("");reopenKey.current="";
+      toast("Business day reopened. The previous closing is kept as a superseded report.","ok");onReload();
+    }catch(caught){setReopenError(errorMessage(caught));onReload();}
+    finally{actionRunning.current=false;setReopenBusy(false);}
+  }
+  // Only the most recent closed day may be reopened, while its next day is still
+  // untouched; the server enforces that too, this drives the visible explanation.
+  const reopenable=closed;
   const fieldDisabled=!writable||Boolean(review)||closing||reviewing;
   const blocked=report.openOrders>0||report.pendingPayments>0||Boolean(report.earlierOpenDay)||report.unclassified.length>0;
   return <div className="space-y-5">
     {report.legacy&&<p className="rounded-lg border border-rule p-3 text-sm text-ink-soft">Legacy saved report. Bank balances and transaction details were not recorded in this version; the original saved figures are preserved.</p>}
     {!closed&&(!report.openingConfirmed||report.status==="not_opened")&&report.date<=currentDate&&<OpeningBalances report={report} onSaved={onReport} />}
     {!report.legacy&&<p className="text-xs text-ink-faint">Business day: {report.timeZone} · rollover at {String(report.rolloverHour).padStart(2,"0")}:00</p>}
+    {!closed&&report.reopenedAt&&<p className="rounded-lg border border-late bg-warn-soft p-3 text-sm"><b>This day was reopened</b> by {report.reopenedBy} · {report.reopenedAt}. Correct what was missed, then close the day again. The previous closing is kept on record.</p>}
+    {report.superseded.length>0&&<section className="rounded-xl border border-rule p-4"><h2 className="font-bold">Replaced closings</h2><p className="mt-1 text-xs text-ink-soft">Earlier Z Reports for this date, kept unchanged for the audit trail.</p><div className="mt-3 space-y-2 text-sm">{report.superseded.map(row=><div key={row.id} className="flex flex-wrap justify-between gap-2 border-t border-rule pt-2 first:border-0 first:pt-0"><span>{row.closedAt} · closed by {row.closedBy??"—"}</span><span className="text-ink-soft">Cash {blank(row.cash.actual)}{row.bank?` · Bank ${blank(row.bank.actual)}`:""}</span><span className="text-xs text-ink-faint">Reopened by {row.supersededBy??"—"} · {row.supersededAt} — {row.reason}</span></div>)}</div></section>}
     <div className="grid items-start gap-5 xl:grid-cols-2">
       <FinancialSection title="Cash" balance={cash} editable={writable} onEntry={kind=>setEntry({kind,method:"cash"})} onVoid={setVoiding}>
         <h3 className="mt-5 border-t border-rule pt-4 text-base font-bold">Cash drawer count</h3>
-        <p className="mt-1 text-xs text-ink-soft">Count the notes and coins physically in the drawer. Enter 0 for denominations you do not have.</p>
+        <p className="mt-1 text-xs text-ink-soft">Count the notes and coins physically in the drawer. Every denomination starts at 0; change only the ones you have.</p>
         <div className="mt-3 space-y-2">{report.counts.map(row=><div key={row.label} className="grid grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,1fr)] items-center gap-2 text-sm sm:grid-cols-[1fr_6rem_1fr] sm:gap-3">
-          <label htmlFor={`cash-${row.value}`} className="font-semibold">{row.label}</label><input id={`cash-${row.value}`} aria-label={`${row.label} count`} className="field tnum text-right" type="number" min="0" step="1" inputMode="numeric" placeholder="0" value={closed?row.counted??"":draft.counts[row.label]??""} disabled={fieldDisabled} onChange={event=>edit({counts:{...draft.counts,[row.label]:event.target.value}})} />
+          <label htmlFor={`cash-${row.value}`} className="font-semibold">{row.label}</label><input id={`cash-${row.value}`} aria-label={`${row.label} count`} className="field tnum text-right" type="number" min="0" step="1" inputMode="numeric" placeholder="0" value={closed?row.counted??"":shownCount(draft.counts[row.label])} disabled={fieldDisabled} onFocus={event=>{if(shownCount(draft.counts[row.label])==="0")event.currentTarget.select();}} onChange={event=>edit({counts:{...draft.counts,[row.label]:event.target.value}})} />
           <span className="tnum text-right text-ink-soft">{blank(closed?row.subtotal:parsed.data?.counts.find(count=>count.label===row.label)?.subtotal??null)}</span>
         </div>)}</div><Variance method="cash" balance={cash} />
       </FinancialSection>
       <FinancialSection title="Bank / Online" balance={bank} editable={writable} onEntry={kind=>setEntry({kind,method:"bank"})} onVoid={setVoiding}>
-        {bank&&<div className="mt-5 border-t border-rule pt-4"><Field label="Actual closing Bank / Online balance">{closed?<p className="text-lg font-bold">{blank(bank.actual)}</p>:<TextInput value={draft.bankActual} onChange={value=>edit({bankActual:value})} disabled={fieldDisabled} inputMode="decimal" placeholder="Enter the confirmed bank balance" />}</Field><Variance method="bank" balance={bank} /></div>}
+        {bank&&<div className="mt-5 border-t border-rule pt-4"><Field label="Actual closing Bank / Online balance">{closed?<p className="text-lg font-bold">{blank(bank.actual)}</p>:<TextInput value={draft.bankActual===""?"0.00":draft.bankActual} onChange={value=>edit({bankActual:value})} disabled={fieldDisabled} inputMode="decimal" placeholder="0.00" />}</Field><Variance method="bank" balance={bank} /></div>}
       </FinancialSection>
     </div>
     {report.unclassified.length>0&&<section className="rounded-lg border border-late p-4"><h2 className="font-bold text-late">Transactions needing payment-method review</h2>{report.unclassified.map(row=><p key={row.id} className="mt-2 text-sm">{row.voucher} · {row.description} · {formatMoney(row.amount)} · {row.method}{writable&&row.source==="manual"&&<Button variant="ghost" size="sm" onClick={()=>setVoiding(row)}>Void entry</Button>}</p>)}</section>}
     <section className="rounded-xl border border-rule bg-paper p-4 lg:p-5"><h2 className="text-lg font-bold">Final Reconciliation</h2>
       <div className="mt-4 grid gap-5 md:grid-cols-2"><BalanceSummary title="Cash" balance={cash}/><BalanceSummary title="Bank / Online" balance={bank}/></div>
-      {closed?<div className="mt-4 border-t border-rule pt-4 text-sm"><p className="font-semibold">Closed by {report.closedBy} · {report.closedAt}</p>{report.carryover&&<p className="mt-2">Opening balances for {report.carryover.date}: Cash {formatMoney(report.carryover.cash)} · Bank / Online {formatMoney(report.carryover.bank)}</p>}{report.notes&&<p className="mt-2 whitespace-pre-wrap">{report.notes}</p>}<p className="mt-3 text-ink-soft">For a correction, add an income or expense on an open business date and reference this Z Report in its note. The original closing remains preserved.</p></div>:<div className="mt-4 space-y-3 border-t border-rule pt-4">
+      {closed?<div className="mt-4 border-t border-rule pt-4 text-sm"><p className="font-semibold">Closed by {report.closedBy} · {report.closedAt}</p>{report.superseded.length>0&&<p className="mt-1 text-ink-soft">Reopened {report.superseded.length} time{report.superseded.length===1?"":"s"} and closed again; the earlier closings are listed above.</p>}{report.carryover&&<p className="mt-2">Opening balances for {report.carryover.date}: Cash {formatMoney(report.carryover.cash)} · Bank / Online {formatMoney(report.carryover.bank)}</p>}{report.notes&&<p className="mt-2 whitespace-pre-wrap">{report.notes}</p>}<p className="mt-3 text-ink-soft">For a correction, add an income or expense on an open business date and reference this Z Report in its note. The original closing remains preserved.</p>
+        {reopenable&&<div className="mt-4 rounded-lg border border-rule bg-paper-sunken p-3"><p className="font-semibold">Was this day closed by mistake?</p><p className="mt-1 text-ink-soft">Reopening unlocks this date so missing sales, entries or the drawer count can be corrected, then closed again. The current closing stays on record as a superseded report.</p>{reopenError&&!reopening&&<p role="alert" className="mt-2 text-late">{reopenError}</p>}<Button className="mt-3" variant="soft" onClick={()=>{setReopenError(null);setReopenReason("");reopenKey.current="";setReopening(true);}}>Reopen business day</Button></div>}
+      </div>:<div className="mt-4 space-y-3 border-t border-rule pt-4">
         <Field label="Closing note (optional)"><TextInput value={draft.notes} onChange={value=>edit({notes:value})} maxLength={280} disabled={fieldDisabled}/></Field>
         {parsed.error&&<p role="alert" className="text-sm text-late">{parsed.error}</p>}{saveError&&<p role="alert" className="text-sm text-late">{saveError}</p>}
         {actionError&&<p role="alert" className="text-sm text-late">{actionError}</p>}
         {conflict?<Button variant="soft" onClick={()=>void loadSaved()}>Load saved counts</Button>:saveError?<Button variant="soft" onClick={()=>setSaveError(null)}>Retry saving count</Button>:<p role="status" className="text-xs text-ink-faint">{saving||dirty?"Saving count progress…":writable?"Count progress saved":"Confirm opening balances to begin"}</p>}
-        {!parsed.data?.complete&&writable&&<p className="text-sm text-ink-soft">Enter every denomination count, including zero, and the actual Bank / Online balance.</p>}
+        {!parsed.data?.complete&&writable&&<p className="text-sm text-ink-soft">Confirm the actual Bank / Online balance; missing denominations count as zero.</p>}
         {report.openOrders>0&&<p className="text-sm text-late">{report.openOrders} ticket(s) still open for this day.</p>}{report.pendingPayments>0&&<p className="text-sm text-late">Resolve {report.pendingPayments} pending or stored payment(s) before closing.</p>}{report.earlierOpenDay&&<p className="text-sm text-late">Close {report.earlierOpenDay} first to carry its balances forward.</p>}
         {report.earlierOpenDay&&onSelectDate&&<Button variant="soft" onClick={()=>onSelectDate(report.earlierOpenDay!)}>Reconcile {report.earlierOpenDay} first</Button>}
         <Button variant="primary" disabled={!writable||saving||conflict||reviewing} onClick={()=>void beginReview()}>{reviewing?"Preparing review…":saving?"Saving count…":"Review & Close Day / Generate Z Report"}</Button>
@@ -136,6 +166,13 @@ export function ReconcileView({report,currentDate,onReport,onReload,onSelectDate
       {(review.cash.variance!==0||review.bank?.variance!==0)&&<label className="flex gap-2 text-sm font-semibold text-late"><input type="checkbox" checked={varianceReviewed} onChange={event=>setVarianceReviewed(event.target.checked)}/>I reviewed and acknowledge the cash and bank variances.</label>}
       <Button variant="primary" disabled={closing||!reviewed||!bankConfirmed||((review.cash.variance!==0||review.bank?.variance!==0)&&!varianceReviewed)} onClick={()=>void closeDay()}>{closing?"Closing…":"Close Day / Generate Z Report"}</Button>
     </div>}</Modal>
+    <Modal open={reopening} onClose={()=>{if(!reopenBusy)setReopening(false);}} title="Reopen business day" width="max-w-lg"><div className="space-y-3">
+      <p className="text-sm">Reopening {report.date} unlocks it for corrections and another close. The closing saved{report.closedBy?` by ${report.closedBy}`:""} at {report.closedAt} is kept as a superseded Z Report, so nothing is deleted.</p>
+      <p className="rounded-lg bg-paper-sunken p-3 text-xs text-ink-soft">Only the latest closed day can be reopened, and only while the following business day has not started. Its opening balances were carried forward from this closing and are withdrawn when the day reopens.</p>
+      {reopenError&&<p role="alert" className="text-sm text-late">{reopenError}</p>}
+      <Field label="Reason (required)"><TextInput value={reopenReason} onChange={setReopenReason} maxLength={280} disabled={reopenBusy} placeholder="e.g. Closed before the late delivery was entered"/></Field>
+      <div className="flex gap-2"><Button variant="ghost" disabled={reopenBusy} onClick={()=>setReopening(false)}>Cancel</Button><Button variant="primary" disabled={reopenBusy||reopenReason.trim().length<3} onClick={()=>void reopenDay()}>{reopenBusy?"Reopening…":"Reopen business day"}</Button></div>
+    </div></Modal>
     <Modal open={Boolean(voiding)} onClose={()=>{if(!voidBusy){setVoiding(null);setVoidReason("");}}} title="Void manual entry">{voiding&&<div className="space-y-3"><p className="text-sm">{voiding.description} · {formatMoney(voiding.amount)}. The original entry remains in history.</p><Field label="Reason (required)"><TextInput value={voidReason} onChange={setVoidReason} maxLength={280}/></Field><Button variant="primary" disabled={voidBusy||voidReason.trim().length<3} onClick={async()=>{setVoidBusy(true);try{await api.post(`reports/daybook/entries/${voiding.id}/void`,{reason:voidReason});setVoiding(null);setVoidReason("");onReload();}catch(caught){toast(errorMessage(caught),"late");}finally{setVoidBusy(false);}}}>Void entry</Button></div>}</Modal>
   </div>;
 }

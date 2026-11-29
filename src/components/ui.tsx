@@ -862,7 +862,6 @@ export type IconName =
   | "cash"
   | "card"
   | "wallet"
-  | "split"
   | "fire"
   | "star"
   | "filter"
@@ -913,7 +912,6 @@ const PATHS: Record<IconName, string> = {
   cash: "M2 6h20v12H2zM12 15a3 3 0 100-6 3 3 0 000 6zM6 12h.01M18 12h.01",
   card: "M2 6h20v12H2zM2 10h20M6 15h4",
   wallet: "M3 7h15a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2zM3 7V5a2 2 0 012-2h11M17 13h.01",
-  split: "M6 3v6a6 6 0 006 6 6 6 0 016 6M6 3l-3 3M6 3l3 3M18 21l-3-3M18 21l3-3",
   fire: "M12 22c4 0 7-2.7 7-6.5 0-4.5-4-6-4-10.5-2.5 1.5-4 4-4 6 0-1-.5-2-1.5-3C8 9.5 5 12 5 15.5 5 19.3 8 22 12 22z",
   star: "M12 3l2.7 5.8 6.3.8-4.6 4.4 1.2 6.2L12 17.3 6.4 20.2l1.2-6.2L3 9.6l6.3-.8z",
   filter: "M3 5h18l-7 8v6l-4 2v-8z",

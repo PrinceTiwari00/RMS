@@ -7,6 +7,7 @@ import { addReconcileEntry, openReconciliationDay, reconciliationReport, reviewR
 import { buildZReport, closeBusinessDay, reopenBusinessDay } from "@/server/reports";
 import { addDayBookEntry, voidDayBookEntry } from "@/server/daybook";
 import { businessDateNow, nowStamp, shiftDate, zoned } from "@/domain/time";
+import { ensureDay } from "@/server/business-days";
 import { CASH_DENOMINATIONS, moneyRupees, readReconcileDraft, reconcileAmount } from "@/domain/reconciliation";
 import { signInWithPin } from "@/server/staff";
 import { dispatch } from "@/server/router";
@@ -44,7 +45,19 @@ async function request(url:string,body?:Record<string,unknown>,user:SessionUser|
 
 describe("Reconcile Day financial workflow",()=>{
   it("views an unopened date without creating a day or fabricating cash counts",()=>{
-    const report=reconciliationReport(date);expect(report.status).toBe("not_opened");expect(report.cash.actual).toBeNull();expect(report.counts.every(row=>row.counted===null)).toBe(true);expect(scalar("SELECT COUNT(*) FROM business_days")).toBe(0);
+    const report=reconciliationReport(date);expect(report.status).toBe("not_opened");
+    // Counts display as zero (the form starts there) but the drawer figure is
+    // only confirmed once the day is opened and the bank balance entered.
+    expect(report.counts.every(row=>row.counted===0)).toBe(true);expect(report.cash.actual).toBeNull();expect(report.bank?.actual).toBeNull();expect(scalar("SELECT COUNT(*) FROM business_days")).toBe(0);
+  });
+  it("does not report a cash shortage while every row still shows the zero default",()=>{
+    open();
+    // Nothing typed yet: zeros on screen must not become an actual count.
+    expect(reconciliationReport(date).cash.actual).toBeNull();
+    expect(reconciliationReport(date).cash.variance).toBeNull();
+    // Once any denomination is entered, the blank rows are genuine zeros.
+    saveReconcileDraft(date,{counts:[{denomination:"Rs 100",counted:4}],bankActual:""},reconciliationReport(date).draftRevision,admin);
+    expect(reconciliationReport(date).cash.actual).toBe(40000);
   });
   it("opens initial balances once and prevents resetting confirmed openings",()=>{
     expect(open().cash.opening).toBe(100000);expect(open().bank?.opening).toBe(200000);
@@ -84,11 +97,21 @@ describe("Reconcile Day financial workflow",()=>{
   });
   it.each([-1,0.5,NaN,Infinity,true,Number.MAX_SAFE_INTEGER])("rejects invalid cash denomination count %s",counted=>{expect(()=>readReconcileDraft({counts:[{denomination:"Rs 1,000",counted}]})).toThrow();});
   it("rejects duplicate/unknown denominations and incomplete final counts",()=>{
-    expect(()=>readReconcileDraft({counts:[{denomination:"Rs 3",counted:1}]})).toThrow(/Unknown/);expect(()=>readReconcileDraft({counts:[{denomination:"Rs 1,000",counted:1},{denomination:"Rs 1,000",counted:1}]})).toThrow(/duplicate/);expect(()=>readReconcileDraft({counts:[],bankActual:"0"},true)).toThrow(/every denomination/);
+    expect(()=>readReconcileDraft({counts:[{denomination:"Rs 3",counted:1}]})).toThrow(/Unknown/);expect(()=>readReconcileDraft({counts:[{denomination:"Rs 1,000",counted:1},{denomination:"Rs 1,000",counted:1}]})).toThrow(/duplicate/);
+    // Denominations left out are zero counts, but the bank balance is still
+    // something only the counter can confirm.
+    expect(readReconcileDraft({counts:[],bankActual:"0"},true)).toMatchObject({complete:true,physicalCash:0});
+    expect(()=>readReconcileDraft({counts:[],bankActual:""},true)).toThrow(/Bank/);
     expect(reconcileAmount("-100.25","Bank",true)).toBe(-10025);expect(()=>reconcileAmount("-1","Cash")).toThrow();
   });
   it("saves partial count progress and bank balance permanently and detects conflicting counters",()=>{
-    open();const first=saveReconcileDraft(date,{counts:[{denomination:"Rs 1,000",counted:2}],bankActual:"500.25",notes:"Counter one"},0,admin);expect(first.draftRevision).toBe(1);expect(first.cash.actual).toBeNull();expect(first.bank?.actual).toBe(50025);expect(reconciliationReport(date)).toEqual(first);expect(()=>saveReconcileDraft(date,{counts:[]},0,admin)).toThrow(/another screen/);
+    open();const first=saveReconcileDraft(date,{counts:[{denomination:"Rs 1,000",counted:2}],bankActual:"500.25",notes:"Counter one"},0,admin);expect(first.draftRevision).toBe(1);
+    // A denomination left blank counts as zero, so two Rs 1,000 notes read as
+    // Rs 2,000 rather than as an unconfirmed count.
+    expect(first.counts.find(row=>row.label==="Rs 1,000")?.counted).toBe(2);
+    expect(first.counts.filter(row=>row.label!=="Rs 1,000").every(row=>row.counted===0)).toBe(true);
+    expect(first.cash.actual).toBe(200000);
+    expect(first.bank?.actual).toBe(50025);expect(reconciliationReport(date)).toEqual(first);expect(()=>saveReconcileDraft(date,{counts:[]},0,admin)).toThrow(/another screen/);
   });
   it("calculates variances without altering expected balances",()=>{
     flow();const prepared=closing(date,164000,"2800"),review=reviewReconciliation(date,prepared,admin);expect(review.cash).toMatchObject({expected:165000,actual:164000,variance:-1000});expect(review.bank).toMatchObject({expected:285000,actual:280000,variance:-5000});expect(reconciliationReport(date).cash.expected).toBe(165000);
@@ -110,8 +133,16 @@ describe("Reconcile Day financial workflow",()=>{
   it("rejects financial changes made after the final review",()=>{
     flow();const body=closing();entry("expense","cash","1");expect(()=>closeBusinessDay(date,body,admin)).toThrow(/changed after the review/);expect(scalar("SELECT COUNT(*) FROM z_reports")).toBe(0);
   });
-  it("preserves frozen history even if current transaction data changes and forbids destructive reopen",()=>{
-    flow();const closed=closeBusinessDay(date,closing(),admin),snapshot=JSON.stringify(closed.reconciliation);run("UPDATE payments SET amount=amount+99999 WHERE business_date=?",date);run("UPDATE settings SET value='999999' WHERE key='cash_float'");expect(JSON.stringify(reconciliationReport(date))).toBe(snapshot);expect(()=>reopenBusinessDay(date,admin)).toThrow(/permanent/);expect(scalar("SELECT COUNT(*) FROM z_reports")).toBe(1);expect(()=>entry()).toThrow(/closed/);expect(()=>saveReconcileDraft(date,{counts:[]},1,admin)).toThrow(/closed/);
+  it("preserves the frozen closing even if current transaction data changes, and only a reopen unfreezes it",()=>{
+    flow();const closed=closeBusinessDay(date,closing(),admin),snapshot=JSON.stringify(closed.reconciliation);run("UPDATE payments SET amount=amount+99999 WHERE business_date=?",date);run("UPDATE settings SET value='999999' WHERE key='cash_float'");expect(JSON.stringify(reconciliationReport(date).cash)).toBe(JSON.stringify(closed.reconciliation!.cash));expect(scalar("SELECT COUNT(*) FROM z_reports WHERE superseded_at IS NULL")).toBe(1);expect(()=>entry()).toThrow(/closed/);expect(()=>saveReconcileDraft(date,{counts:[]},1,admin)).toThrow(/closed/);
+    // The reopen keeps the old figures readable and makes the day writable again.
+    // It is only allowed while the next day has not started, i.e. on the day itself.
+    vi.setSystemTime(new Date("2026-11-20T12:15:00Z"));
+    reopenBusinessDay(date,{reason:"Closed against the wrong drawer count",requestId:uuid()},admin);
+    const reopened=reconciliationReport(date);expect(reopened.status).toBe("open");expect(reopened.superseded).toHaveLength(1);
+    expect(reopened.superseded[0].cash.actual).toBe(closed.reconciliation!.cash.actual);
+    expect(JSON.stringify(JSON.parse(scalar("SELECT payload FROM z_reports WHERE superseded_at IS NOT NULL")!).reconciliation)).toBe(snapshot);
+    expect(()=>entry()).not.toThrow();
   });
   it("blocks new captured payments and manual changes on a closed business day at database level",()=>{
     flow();const manual=reconciliationReport(date).cash.transactions.find(row=>row.source==="manual")!;closeBusinessDay(date,closing(),admin);expect(()=>receipt()).toThrow(/closed/);expect(()=>run("UPDATE day_book_entries SET amount=1 WHERE id=?",manual.id)).toThrow(/closed/);expect(()=>voidDayBookEntry(manual.id,"Incorrect amount",admin)).toThrow(/closed/);
@@ -159,6 +190,18 @@ describe("Reconcile Day financial workflow",()=>{
     run("UPDATE business_days SET status='closed' WHERE business_date=?",date);run("INSERT INTO z_reports(id,business_day_id,business_date,payload) VALUES(?,?,?,?)",uuid(),original.businessDayId,date,payload);
     const saved=reconciliationReport(date);expect(saved).toMatchObject({legacy:true,status:"closed",bank:null,cash:{expected:150000,actual:140000,variance:-10000}});run("UPDATE payments SET amount=1");migrate();expect(reconciliationReport(date)).toEqual(saved);expect(get<{payload:string}>("SELECT payload FROM z_reports WHERE business_date=?",date)?.payload).toBe(payload);
   });
+  it("reads a seeded history snapshot that only has tender totals and expected/counted cash",()=>{
+    // Demo history stores a flat snapshot (no openingFloat, no per-denomination
+    // counts). Opening one of those dates used to throw a 500 on the screen.
+    const day=ensureDay(date,admin),payload=JSON.stringify({businessDate:date,status:"closed",checks:12,grossSales:99000,
+      tenders:[{method:"cash",amount:50000,tips:0,count:5},{method:"bank",amount:49000,tips:0,count:7}],
+      cash:{expected:140000,counted:138500,variance:-1500,float:100000},closedAt:`${date} 23:10:00`,closedBy:"Seeded history"});
+    run("UPDATE business_days SET status='closed' WHERE id=?",day.id);
+    run("INSERT INTO z_reports(id,business_day_id,business_date,payload) VALUES(?,?,?,?)",uuid(),day.id,date,payload);
+    const legacy=reconciliationReport(date);
+    expect(legacy).toMatchObject({legacy:true,status:"closed",openingConfirmed:true,bank:null,closedBy:"Seeded history"});
+    expect(legacy.cash).toMatchObject({opening:100000,orderIncome:50000,expected:140000,actual:138500,variance:-1500});
+  });
   it("prevents late capture after closing and detects duplicate report inserts",()=>{
     flow();const late=receipt("bank",10000,"failed");closeBusinessDay(date,closing(),admin);
     expect(()=>run("UPDATE payments SET status='captured' WHERE id=?",late.id)).toThrow(/closed/);
@@ -174,3 +217,95 @@ describe("Reconcile Day financial workflow",()=>{
     expect(moneyRupees(-10025)).toBe("-100.25");
   });
 });
+
+describe("reopening a day closed by mistake",()=>{
+  /** Close `day` from the given clock position, then reopen it on that same day. */
+  function closedDay(day:string,clock:string){
+    vi.setSystemTime(new Date(`${clock}T06:15:00Z`));
+    open(day);
+    const body=closing(day,165000,"2850");
+    const report=closeBusinessDay(day,body,admin);
+    return {body,report};
+  }
+  it("reopens the latest closed day, keeps the replaced report and makes the day writable again",()=>{
+    closedDay(date,"2026-11-20");
+    const frozen=get<{id:string;payload:string}>("SELECT id,payload FROM z_reports WHERE business_date=? AND superseded_at IS NULL",date)!;
+    const reopened=reopenBusinessDay(date,{reason:"Closed before the late delivery was entered",requestId:uuid()},admin);
+    expect(reopened).toMatchObject({status:"open",reopenedBy:"Closing manager"});
+    expect(reopened.reopenedAt).toBeTruthy();
+    expect(reopened.superseded).toHaveLength(1);
+    expect(reopened.superseded[0]).toMatchObject({id:frozen.id,closedBy:"Closing manager",cash:{actual:165000},reason:"Closed before the late delivery was entered"});
+    // The previous closing still reads back exactly as it was saved.
+    expect(get<{payload:string}>("SELECT payload FROM z_reports WHERE id=?",frozen.id)!.payload).toBe(frozen.payload);
+    expect(scalar("SELECT status FROM business_days WHERE business_date=?",date)).toBe("open");
+    expect(scalar("SELECT COUNT(*) FROM cash_counts WHERE business_day_id=(SELECT id FROM business_days WHERE business_date=?)",date)).toBe(0);
+    // The day accepts business again, and the count taken at closing is pre-filled for review.
+    expect(()=>entry("income","cash","125")).not.toThrow();
+    // The closing count is carried into the reopened draft, so the counter never
+    // retypes it; 165000 paisa at closing is 165 × Rs 1,000 notes.
+    expect(reconciliationReport(date).counts.find(row=>row.label==="Rs 1,000")?.counted).toBe(1);
+    expect(scalar("SELECT COUNT(*) FROM audit_log WHERE action='day.reopen' AND entity_id=(SELECT id FROM business_days WHERE business_date=?)",date)).toBe(1);
+  });
+  it("replaces rather than deletes: a second close supersedes the reopened report and matches one active close",()=>{
+    const {report}=closedDay(date,"2026-11-20");
+    reopenBusinessDay(date,{reason:"Bank statement arrived late",requestId:uuid()},admin);
+    // Same close details but a new request: the count is re-reviewed and a new
+    // active report replaces the reopened one instead of replaying the old close.
+    const again={...closing(date,165000,"2850"),requestId:uuid()};
+    const closedAgain=closeBusinessDay(date,again,admin);
+    expect(closedAgain.reconciliation!.status).toBe("closed");
+    expect(scalar("SELECT COUNT(*) FROM z_reports WHERE business_date=? AND superseded_at IS NULL",date)).toBe(1);
+    expect(scalar("SELECT COUNT(*) FROM z_reports WHERE business_date=? AND superseded_at IS NOT NULL",date)).toBe(1);
+    expect(reconciliationReport(date)).toEqual(closedAgain.reconciliation);
+    // The new report records the reopen it was closed over, and the reopen is audited.
+    expect(closedAgain.reconciliation!.reopenedAt).toBeTruthy();
+    expect(closedAgain.reconciliation!.reopenedBy).toBe("Closing manager");
+    expect(Number(scalar("SELECT COUNT(*) FROM audit_log WHERE action='day.reopen'"))).toBe(1);
+    // Same clock, but the new close is its own active snapshot over the old one.
+    expect(scalar("SELECT id FROM z_reports WHERE business_date=? AND superseded_at IS NULL",date)).not.toBe(
+      scalar("SELECT id FROM z_reports WHERE business_date=? AND superseded_at IS NOT NULL",date));
+    expect(report.cash.countedCash).toBe(165000);
+  });
+  it("withdraws the next day's automatic opening balances when that day has not started",()=>{
+    closedDay(date,"2026-11-20");
+    const next=get<{id:string;opening_float:number;opening_bank:number}>("SELECT id,opening_float,opening_bank FROM business_days WHERE business_date='2026-11-21'")!;
+    expect(next.opening_float).toBe(165000);
+    reopenBusinessDay(date,{reason:"Wrong closing date",requestId:uuid()},admin);
+    expect(get<{id:string;opening_confirmed:number;opening_source_report_id:string|null;carried_from_report_id:string|null}>("SELECT id,opening_confirmed,opening_source_report_id,carried_from_report_id FROM business_days WHERE business_date='2026-11-21'")).toMatchObject({id:next.id,opening_confirmed:0,opening_source_report_id:null});
+    expect(scalar("SELECT COUNT(*) FROM audit_log WHERE action='day.carryover_withdrawn'")).toBe(1);
+  });
+  it("refuses to reopen an open day, an unauthorized caller, or without a reason and request ID",()=>{
+    closedDay(date,"2026-11-20");
+    reopenBusinessDay(date,{reason:"Wrong drawer count",requestId:uuid()},admin);
+    expect(()=>reopenBusinessDay(date,{reason:"Again",requestId:uuid()},admin)).toThrow(/already open/);
+    expect(()=>reopenBusinessDay("2026-11-19",{reason:"Never closed",requestId:uuid()},admin)).toThrow(/already open/);
+    const observer={...admin,permissions:[]} as SessionUser;
+    expect(()=>reopenBusinessDay("2026-11-19",{reason:"No permission",requestId:uuid()},observer)).toThrow(/permission/);
+    expect(()=>reopenBusinessDay("2026-11-19",{reason:"  ",requestId:uuid()},admin)).toThrow(/reason/);
+    expect(()=>reopenBusinessDay("2026-11-19",{reason:"Valid reason",requestId:"short"},admin)).toThrow(/request ID/);
+  });
+  it("refuses a day whose successor has already started, and an earlier day once a later one closed",()=>{
+    closedDay(date,"2026-11-20");
+    // By 2026-11-22 the next day is under way, so its opening balances are final.
+    vi.setSystemTime(new Date("2026-11-22T06:15:00Z"));
+    expect(()=>reopenBusinessDay(date,{reason:"Too late",requestId:uuid()},admin)).toThrow(/already started/);
+    // Closing a later day also protects the earlier one, on any clock.
+    vi.setSystemTime(new Date("2026-11-21T06:15:00Z"));
+    open("2026-11-21");
+    closeBusinessDay("2026-11-21",closing("2026-11-21",165000,"2850"),admin);
+    expect(()=>reopenBusinessDay(date,{reason:"Earlier day",requestId:uuid()},admin)).toThrow(/was closed after this one/);
+  });
+  it("exposes the reopen over the API for an authorized user",async()=>{
+    closedDay(date,"2026-11-20");
+    const response=await request("reports/zreport/reopen",{date,reason:"Closed too early",requestId:uuid()});
+    expect(response.status).toBe(200);
+    const report=reconciliationReport(date);
+    expect(report.status).toBe("open");
+    expect(report.superseded).toHaveLength(1);
+    // Replaying the same request is harmless and does not stack history.
+    const replay=await request("reports/zreport/reopen",{date,reason:"Closed too early",requestId:uuid()});
+    expect(replay.status).toBe(409);
+    expect(reconciliationReport(date).superseded).toHaveLength(1);
+  });
+});
+

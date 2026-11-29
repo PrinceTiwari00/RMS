@@ -627,6 +627,9 @@ CREATE TABLE IF NOT EXISTS business_days (
   opening_bank INTEGER NOT NULL DEFAULT 0,
   opening_confirmed INTEGER NOT NULL DEFAULT 0,
   opening_source_report_id TEXT,
+  carried_from_report_id TEXT,
+  reopened_at    TEXT,
+  reopened_by    TEXT,
   expected_cash  INTEGER NOT NULL DEFAULT 0,
   counted_cash   INTEGER,
   variance       INTEGER,
@@ -656,23 +659,27 @@ CREATE TABLE IF NOT EXISTS z_reports (
   business_day_id TEXT NOT NULL REFERENCES business_days(id) ON DELETE CASCADE,
   business_date   TEXT NOT NULL,
   generated_at    TEXT NOT NULL DEFAULT (datetime('now')),
-  payload         TEXT NOT NULL DEFAULT '{}'    -- frozen JSON snapshot
+  payload         TEXT NOT NULL DEFAULT '{}',   -- frozen JSON snapshot
+  superseded_at   TEXT,                         -- set only when the day was reopened
+  superseded_by   TEXT,
+  superseded_reason TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_z_reports_date ON z_reports(business_date);
+-- One active close per date; reopened figures are superseded rows kept as history.
 CREATE TRIGGER IF NOT EXISTS z_report_one_close BEFORE INSERT ON z_reports
-WHEN EXISTS(SELECT 1 FROM z_reports WHERE business_date=NEW.business_date)
+WHEN EXISTS(SELECT 1 FROM z_reports WHERE business_date=NEW.business_date AND superseded_at IS NULL)
 BEGIN SELECT RAISE(ABORT,'This business day already has a saved Z Report'); END;
 CREATE TRIGGER IF NOT EXISTS closed_day_manual_insert BEFORE INSERT ON day_book_entries
-WHEN EXISTS(SELECT 1 FROM business_days WHERE business_date=NEW.business_date AND status='closed') OR EXISTS(SELECT 1 FROM z_reports WHERE business_date=NEW.business_date)
+WHEN EXISTS(SELECT 1 FROM business_days WHERE business_date=NEW.business_date AND status='closed') OR EXISTS(SELECT 1 FROM z_reports WHERE business_date=NEW.business_date AND superseded_at IS NULL)
 BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;
 CREATE TRIGGER IF NOT EXISTS closed_day_manual_update BEFORE UPDATE ON day_book_entries
-WHEN EXISTS(SELECT 1 FROM business_days WHERE business_date=OLD.business_date AND status='closed') OR EXISTS(SELECT 1 FROM z_reports WHERE business_date=OLD.business_date)
+WHEN EXISTS(SELECT 1 FROM business_days WHERE business_date=OLD.business_date AND status='closed') OR EXISTS(SELECT 1 FROM z_reports WHERE business_date=OLD.business_date AND superseded_at IS NULL)
 BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;
 CREATE TRIGGER IF NOT EXISTS closed_day_payment_insert BEFORE INSERT ON payments
-WHEN NEW.status='captured' AND EXISTS(SELECT 1 FROM z_reports WHERE business_date=COALESCE(NEW.business_date,(SELECT business_date FROM orders WHERE id=NEW.order_id),substr(NEW.created_at,1,10)))
+WHEN NEW.status='captured' AND EXISTS(SELECT 1 FROM z_reports WHERE business_date=COALESCE(NEW.business_date,(SELECT business_date FROM orders WHERE id=NEW.order_id),substr(NEW.created_at,1,10)) AND superseded_at IS NULL)
 BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;
 CREATE TRIGGER IF NOT EXISTS closed_day_payment_capture BEFORE UPDATE OF status ON payments
-WHEN NEW.status='captured' AND OLD.status<>'captured' AND EXISTS(SELECT 1 FROM z_reports WHERE business_date=COALESCE(NEW.business_date,(SELECT business_date FROM orders WHERE id=NEW.order_id),substr(NEW.created_at,1,10)))
+WHEN NEW.status='captured' AND OLD.status<>'captured' AND EXISTS(SELECT 1 FROM z_reports WHERE business_date=COALESCE(NEW.business_date,(SELECT business_date FROM orders WHERE id=NEW.order_id),substr(NEW.created_at,1,10)) AND superseded_at IS NULL)
 BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;
 
 CREATE TABLE IF NOT EXISTS qr_tokens (

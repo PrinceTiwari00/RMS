@@ -6,7 +6,7 @@ customer self-service in one Node.js application.
 
 Inventory tracks **sellable goods by whole pieces**: sealed water bottles, cans, packaged snacks and similar items. Cooking ingredients stay outside active inventory. Recipe costing, supplier purchase orders and host-only reservations/waitlist/seating have been retired; historical database records remain preserved.
 
-- In **Inventory**, use **Add Item** for its name and unique SKU. New items start at zero stock. **Add Stock** configures Piece Only, Packed Only or Both and records the pack conversion.
+- In **Inventory**, use **Add Item** for its name. The SKU / item code is generated from the name (`MINERAL-001`, then `MINERAL-002`) and stays editable, so an existing code can simply be typed over it. The API generates one too when a request omits it. New items start at zero stock. **Add Stock** configures Piece Only, Packed Only or Both and records the pack conversion.
 - Open an item to **Receive stock** as full packets plus loose pieces. Ten packets of 12 add 120 pieces.
 - Under **Menu selling options**, link an existing menu entry as one piece or one packet. Create separate entries in **Menu** to set independent piece and packet prices. Both entries use the same stock balance.
 - Open tickets reserve pieces; settlement deducts them once. Removing a line or cancelling an unpaid ticket releases its reservation. Out-of-stock selling sizes become unavailable automatically.
@@ -31,7 +31,14 @@ operations.
 
 All money is stored as integer paisa. Menu prices and modifier prices are
 snapshotted onto each order line, and the same domain pricing engine is used by
-the POS, guest cart, checkout, and reports.
+the POS, guest cart, checkout, and reports. Screens send **rupees**; the API
+applies the ×100 exactly once (`paisa()` in `src/server/coerce.ts`).
+
+A dish has no cost of its own. `menu_items.cost` is only meaningful once the
+dish is linked to a sellable stock item in **Inventory → Menu selling options**,
+which copies that item's per-piece purchase cost onto the dish. Unlinked dishes
+store a zero cost, and the Menu screen reports them as **cost not set** instead
+of printing a 100% margin — an unknown cost is not a free dish.
 
 ## Run locally
 
