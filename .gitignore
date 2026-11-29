@@ -34,3 +34,4 @@ backups/
 
 # local scratch scripts (not part of the app)
 scratch/
+.neon
