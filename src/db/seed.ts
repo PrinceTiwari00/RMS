@@ -3,23 +3,23 @@
  *
  * Everything is generated from a fixed seed so the workspace is reproducible:
  * staff with PINs, a floor plan with geometry, a full menu with nested modifier
- * groups, inventory with a bill of materials, vendors, live tickets on the floor
- * and in the kitchen, a waitlist, a published week of shifts, and fourteen days
+ * groups, archived ingredient quantities, sellable stock, live tickets on the floor
+ * and in the kitchen, a published week of shifts, and fourteen days
  * of closed history so the executive dashboard, P-Mix and Z-report have real
  * numbers to work with.
  *
  * Money is integer paisa throughout (1 NPR = 100 paisa).
  */
+import { requiresPreparationByDefault } from "@/domain/preparation";
 import { all, get, run, tx, uuid, migrate } from "@/db/client";
 import { random, type Random } from "@/lib/rng";
 import { shiftDate, today, zoned, atClock, businessDateNow } from "@/domain/time";
 import { seedHistory } from "./seed-history";
+import { configureDemoSellableStock } from "./demo-sellable-stock";
 import { seedCoreRoles, seedCoreStations } from "./core";
 import {
-  seedHosting,
   seedInventoryOps,
   seedLiveService,
-  seedPurchasing,
   seedScheduling,
 } from "./seed-ops";
 
@@ -325,114 +325,44 @@ interface InventorySeed {
   maxLead: number;
   par: number;
   pack: number;
-  vendor: string;
 }
 
 const INVENTORY: InventorySeed[] = [
-  { sku: "MEAT-CHB-01", name: "Chicken breast", category: "meat", unit: "kg", stock: 61.1, cost: 48000, location: "Walk-in · freezer A", avgUse: 9, maxUse: 14, lead: 1, maxLead: 2, par: 50, pack: 10, vendor: "v-meat" },
-  { sku: "MEAT-CHL-02", name: "Chicken leg quarters", category: "meat", unit: "kg", stock: 47.9, cost: 38000, location: "Walk-in · freezer A", avgUse: 7, maxUse: 11, lead: 1, maxLead: 2, par: 40, pack: 10, vendor: "v-meat" },
-  { sku: "MEAT-MUT-03", name: "Mutton (bone-in)", category: "meat", unit: "kg", stock: 0, cost: 145000, location: "Walk-in · freezer B", avgUse: 3, maxUse: 6, lead: 2, maxLead: 3, par: 30, pack: 5, vendor: "v-meat" },
-  { sku: "MEAT-BEEF04", name: "Ground beef", category: "meat", unit: "kg", stock: 14.4, cost: 92000, location: "Walk-in · freezer B", avgUse: 5, maxUse: 8, lead: 2, maxLead: 3, par: 35, pack: 5, vendor: "v-meat" },
-  { sku: "DRY-MAIDA05", name: "Flour (maida)", category: "dry", unit: "kg", stock: 152.5, cost: 8500, location: "Dry store", avgUse: 11, maxUse: 16, lead: 3, maxLead: 5, par: 125, pack: 25, vendor: "v-dry" },
-  { sku: "DRY-RICE-06", name: "Basmati rice", category: "dry", unit: "kg", stock: 191, cost: 16500, location: "Dry store", avgUse: 14, maxUse: 20, lead: 3, maxLead: 5, par: 150, pack: 25, vendor: "v-dry" },
-  { sku: "DRY-DAL-07", name: "Lentils (masoor dal)", category: "dry", unit: "kg", stock: 63, cost: 14500, location: "Dry store", avgUse: 8, maxUse: 12, lead: 3, maxLead: 5, par: 100, pack: 20, vendor: "v-dry" },
-  { sku: "DRY-SUGAR08", name: "Sugar", category: "dry", unit: "kg", stock: 85.5, cost: 11000, location: "Dry store", avgUse: 6, maxUse: 9, lead: 3, maxLead: 5, par: 75, pack: 25, vendor: "v-dry" },
-  { sku: "DRY-SPICE09", name: "House masala mix", category: "dry", unit: "kg", stock: 16.8, cost: 62000, location: "Dry store", avgUse: 2.2, maxUse: 3.5, lead: 5, maxLead: 8, par: 42, pack: 2, vendor: "v-dry" },
-  { sku: "PRO-POTAT10", name: "Potatoes", category: "produce", unit: "kg", stock: 105.6, cost: 4200, location: "Cool room", avgUse: 16, maxUse: 24, lead: 1, maxLead: 2, par: 90, pack: 30, vendor: "v-produce" },
-  { sku: "PRO-ONION11", name: "Onions", category: "produce", unit: "kg", stock: 66, cost: 6800, location: "Cool room", avgUse: 10, maxUse: 15, lead: 1, maxLead: 2, par: 60, pack: 20, vendor: "v-produce" },
-  { sku: "PRO-TOMAT12", name: "Tomatoes", category: "produce", unit: "kg", stock: 27.3, cost: 7500, location: "Cool room", avgUse: 9, maxUse: 13, lead: 1, maxLead: 2, par: 45, pack: 15, vendor: "v-produce" },
-  { sku: "PRO-CABBA13", name: "Cabbage", category: "produce", unit: "kg", stock: 34.7, cost: 5200, location: "Cool room", avgUse: 5, maxUse: 8, lead: 1, maxLead: 2, par: 30, pack: 10, vendor: "v-produce" },
-  { sku: "PRO-CAPSI14", name: "Capsicum", category: "produce", unit: "kg", stock: 26.4, cost: 12500, location: "Cool room", avgUse: 4, maxUse: 6, lead: 1, maxLead: 2, par: 24, pack: 8, vendor: "v-produce" },
-  { sku: "PRO-LEMON15", name: "Lemons", category: "produce", unit: "kg", stock: 4.8, cost: 18000, location: "Cool room", avgUse: 2.5, maxUse: 4, lead: 1, maxLead: 2, par: 15, pack: 5, vendor: "v-produce" },
-  { sku: "PRO-GARLI16", name: "Ginger & garlic paste", category: "produce", unit: "kg", stock: 30, cost: 22000, location: "Cool room", avgUse: 3, maxUse: 5, lead: 2, maxLead: 3, par: 24, pack: 4, vendor: "v-produce" },
-  { sku: "DAI-PANEE17", name: "Paneer", category: "dairy", unit: "kg", stock: 6, cost: 78000, location: "Walk-in · dairy", avgUse: 3.5, maxUse: 5, lead: 1, maxLead: 2, par: 15, pack: 5, vendor: "v-dairy" },
-  { sku: "DAI-MOZZA18", name: "Mozzarella", category: "dairy", unit: "kg", stock: 53.6, cost: 115000, location: "Walk-in · dairy", avgUse: 4, maxUse: 7, lead: 2, maxLead: 4, par: 45, pack: 5, vendor: "v-dairy" },
-  { sku: "DAI-BUTTE19", name: "Butter", category: "dairy", unit: "kg", stock: 38.5, cost: 125000, location: "Walk-in · dairy", avgUse: 3, maxUse: 5, lead: 2, maxLead: 4, par: 30, pack: 5, vendor: "v-dairy" },
-  { sku: "DAI-MILK-20", name: "Full cream milk", category: "dairy", unit: "ltr", stock: 54.6, cost: 9500, location: "Walk-in · dairy", avgUse: 18, maxUse: 26, lead: 1, maxLead: 2, par: 80, pack: 20, vendor: "v-dairy" },
-  { sku: "DAI-YOGHU21", name: "Yoghurt (dahi)", category: "dairy", unit: "kg", stock: 29.8, cost: 12000, location: "Walk-in · dairy", avgUse: 4, maxUse: 7, lead: 1, maxLead: 2, par: 25, pack: 5, vendor: "v-dairy" },
-  { sku: "DAI-EGGS-22", name: "Eggs", category: "dairy", unit: "pcs", stock: 396, cost: 1600, location: "Walk-in · dairy", avgUse: 60, maxUse: 90, lead: 1, maxLead: 2, par: 360, pack: 180, vendor: "v-produce" },
-  { sku: "OIL-COOK-23", name: "Cooking oil", category: "dry", unit: "ltr", stock: 171, cost: 21000, location: "Dry store", avgUse: 12, maxUse: 18, lead: 3, maxLead: 5, par: 140, pack: 20, vendor: "v-dry" },
-  { sku: "BAK-BUN-24", name: "Brioche burger buns", category: "bakery", unit: "pcs", stock: 54, cost: 3500, location: "Bakery rack", avgUse: 30, maxUse: 45, lead: 1, maxLead: 2, par: 144, pack: 24, vendor: "v-produce" },
-  { sku: "BAK-PBASE25", name: "Pizza bases 10in", category: "bakery", unit: "pcs", stock: 206.4, cost: 6500, location: "Bakery rack", avgUse: 22, maxUse: 34, lead: 2, maxLead: 3, par: 168, pack: 24, vendor: "v-dry" },
-  { sku: "BEV-BEER-26", name: "Nepal lager 330ml", category: "beverage", unit: "btl", stock: 462, cost: 28000, location: "Bar · cooler", avgUse: 36, maxUse: 60, lead: 2, maxLead: 4, par: 360, pack: 24, vendor: "v-bev" },
-  { sku: "BEV-WHISK27", name: "Blended whisky", category: "beverage", unit: "ltr", stock: 15.8, cost: 380000, location: "Bar · lockup", avgUse: 1.4, maxUse: 2.5, lead: 3, maxLead: 6, par: 24, pack: 6, vendor: "v-bev" },
-  { sku: "BEV-COLA-28", name: "Cola 330ml", category: "beverage", unit: "can", stock: 391.5, cost: 6000, location: "Bar · cooler", avgUse: 40, maxUse: 65, lead: 2, maxLead: 3, par: 288, pack: 24, vendor: "v-bev" },
-  { sku: "BEV-TEA-29", name: "Tea leaves", category: "beverage", unit: "kg", stock: 20, cost: 85000, location: "Bar · dry", avgUse: 1.1, maxUse: 1.8, lead: 4, maxLead: 6, par: 16, pack: 2, vendor: "v-dry" },
-  { sku: "DIS-NAPKI30", name: "Napkins", category: "disposable", unit: "pcs", stock: 13140, cost: 120, location: "FOH store", avgUse: 600, maxUse: 900, lead: 5, maxLead: 8, par: 11000, pack: 1000, vendor: "v-dry" },
-  { sku: "DES-CHOCO31", name: "Dark chocolate", category: "dessert", unit: "kg", stock: 25.6, cost: 210000, location: "Pastry fridge", avgUse: 1.2, maxUse: 2, lead: 4, maxLead: 7, par: 22, pack: 2, vendor: "v-dairy" },
-  { sku: "DES-ICECR32", name: "Vanilla ice cream", category: "dessert", unit: "ltr", stock: 38.5, cost: 62000, location: "Freezer C", avgUse: 3, maxUse: 5, lead: 2, maxLead: 4, par: 30, pack: 5, vendor: "v-dairy" },
-];
-
-const VENDORS = [
-  { id: "v-produce", name: "Birgunj Fresh Produce", contact: "Suresh Agrawal", email: "orders@birgunjfresh.np", phone: "+977 985 501 2200", address: "Ward 9, Adarsh Nagar, Birgunj", terms: "net_7", minOrder: 5000, lead: 1, edi: 0, cutoff: "20:00", preferred: 1 },
-  { id: "v-meat", name: "Nepal Cold Storage & Meats", contact: "Imran Qureshi", email: "sales@nepalcoldstorage.np", phone: "+977 984 602 7788", address: "Industrial Estate, Pathlaiya", terms: "net_15", minOrder: 25000, lead: 2, edi: 1, cutoff: "17:00", preferred: 1 },
-  { id: "v-dairy", name: "Himalayan Dairy Supplies", contact: "Gita Bhandari", email: "supply@himalayandairy.np", phone: "+977 981 445 9090", address: "Ring Road, Kathmandu", terms: "net_15", minOrder: 15000, lead: 2, edi: 0, cutoff: "16:00", preferred: 0 },
-  { id: "v-dry", name: "Terai Dry Goods & Spices", contact: "Ramesh Keshri", email: "orders@teraidrygoods.np", phone: "+977 980 331 4455", address: "Bhawanipur, Bara", terms: "net_30", minOrder: 20000, lead: 4, edi: 1, cutoff: "18:00", preferred: 0 },
-  { id: "v-bev", name: "Madhesh Beverage Distributors", contact: "Anoj Mahato", email: "trade@madheshbev.np", phone: "+977 986 778 1212", address: "Birgunj Trade Centre", terms: "net_15", minOrder: 40000, lead: 3, edi: 1, cutoff: "15:00", preferred: 1 },
+  { sku: "MEAT-CHB-01", name: "Chicken breast", category: "meat", unit: "kg", stock: 61.1, cost: 48000, location: "Walk-in · freezer A", avgUse: 9, maxUse: 14, lead: 1, maxLead: 2, par: 50, pack: 10 },
+  { sku: "MEAT-CHL-02", name: "Chicken leg quarters", category: "meat", unit: "kg", stock: 47.9, cost: 38000, location: "Walk-in · freezer A", avgUse: 7, maxUse: 11, lead: 1, maxLead: 2, par: 40, pack: 10 },
+  { sku: "MEAT-MUT-03", name: "Mutton (bone-in)", category: "meat", unit: "kg", stock: 0, cost: 145000, location: "Walk-in · freezer B", avgUse: 3, maxUse: 6, lead: 2, maxLead: 3, par: 30, pack: 5 },
+  { sku: "MEAT-BEEF04", name: "Ground beef", category: "meat", unit: "kg", stock: 14.4, cost: 92000, location: "Walk-in · freezer B", avgUse: 5, maxUse: 8, lead: 2, maxLead: 3, par: 35, pack: 5 },
+  { sku: "DRY-MAIDA05", name: "Flour (maida)", category: "dry", unit: "kg", stock: 152.5, cost: 8500, location: "Dry store", avgUse: 11, maxUse: 16, lead: 3, maxLead: 5, par: 125, pack: 25 },
+  { sku: "DRY-RICE-06", name: "Basmati rice", category: "dry", unit: "kg", stock: 191, cost: 16500, location: "Dry store", avgUse: 14, maxUse: 20, lead: 3, maxLead: 5, par: 150, pack: 25 },
+  { sku: "DRY-DAL-07", name: "Lentils (masoor dal)", category: "dry", unit: "kg", stock: 63, cost: 14500, location: "Dry store", avgUse: 8, maxUse: 12, lead: 3, maxLead: 5, par: 100, pack: 20 },
+  { sku: "DRY-SUGAR08", name: "Sugar", category: "dry", unit: "kg", stock: 85.5, cost: 11000, location: "Dry store", avgUse: 6, maxUse: 9, lead: 3, maxLead: 5, par: 75, pack: 25 },
+  { sku: "DRY-SPICE09", name: "House masala mix", category: "dry", unit: "kg", stock: 16.8, cost: 62000, location: "Dry store", avgUse: 2.2, maxUse: 3.5, lead: 5, maxLead: 8, par: 42, pack: 2 },
+  { sku: "PRO-POTAT10", name: "Potatoes", category: "produce", unit: "kg", stock: 105.6, cost: 4200, location: "Cool room", avgUse: 16, maxUse: 24, lead: 1, maxLead: 2, par: 90, pack: 30 },
+  { sku: "PRO-ONION11", name: "Onions", category: "produce", unit: "kg", stock: 66, cost: 6800, location: "Cool room", avgUse: 10, maxUse: 15, lead: 1, maxLead: 2, par: 60, pack: 20 },
+  { sku: "PRO-TOMAT12", name: "Tomatoes", category: "produce", unit: "kg", stock: 27.3, cost: 7500, location: "Cool room", avgUse: 9, maxUse: 13, lead: 1, maxLead: 2, par: 45, pack: 15 },
+  { sku: "PRO-CABBA13", name: "Cabbage", category: "produce", unit: "kg", stock: 34.7, cost: 5200, location: "Cool room", avgUse: 5, maxUse: 8, lead: 1, maxLead: 2, par: 30, pack: 10 },
+  { sku: "PRO-CAPSI14", name: "Capsicum", category: "produce", unit: "kg", stock: 26.4, cost: 12500, location: "Cool room", avgUse: 4, maxUse: 6, lead: 1, maxLead: 2, par: 24, pack: 8 },
+  { sku: "PRO-LEMON15", name: "Lemons", category: "produce", unit: "kg", stock: 4.8, cost: 18000, location: "Cool room", avgUse: 2.5, maxUse: 4, lead: 1, maxLead: 2, par: 15, pack: 5 },
+  { sku: "PRO-GARLI16", name: "Ginger & garlic paste", category: "produce", unit: "kg", stock: 30, cost: 22000, location: "Cool room", avgUse: 3, maxUse: 5, lead: 2, maxLead: 3, par: 24, pack: 4 },
+  { sku: "DAI-PANEE17", name: "Paneer", category: "dairy", unit: "kg", stock: 6, cost: 78000, location: "Walk-in · dairy", avgUse: 3.5, maxUse: 5, lead: 1, maxLead: 2, par: 15, pack: 5 },
+  { sku: "DAI-MOZZA18", name: "Mozzarella", category: "dairy", unit: "kg", stock: 53.6, cost: 115000, location: "Walk-in · dairy", avgUse: 4, maxUse: 7, lead: 2, maxLead: 4, par: 45, pack: 5 },
+  { sku: "DAI-BUTTE19", name: "Butter", category: "dairy", unit: "kg", stock: 38.5, cost: 125000, location: "Walk-in · dairy", avgUse: 3, maxUse: 5, lead: 2, maxLead: 4, par: 30, pack: 5 },
+  { sku: "DAI-MILK-20", name: "Full cream milk", category: "dairy", unit: "ltr", stock: 54.6, cost: 9500, location: "Walk-in · dairy", avgUse: 18, maxUse: 26, lead: 1, maxLead: 2, par: 80, pack: 20 },
+  { sku: "DAI-YOGHU21", name: "Yoghurt (dahi)", category: "dairy", unit: "kg", stock: 29.8, cost: 12000, location: "Walk-in · dairy", avgUse: 4, maxUse: 7, lead: 1, maxLead: 2, par: 25, pack: 5 },
+  { sku: "DAI-EGGS-22", name: "Eggs", category: "dairy", unit: "pcs", stock: 396, cost: 1600, location: "Walk-in · dairy", avgUse: 60, maxUse: 90, lead: 1, maxLead: 2, par: 360, pack: 180 },
+  { sku: "OIL-COOK-23", name: "Cooking oil", category: "dry", unit: "ltr", stock: 171, cost: 21000, location: "Dry store", avgUse: 12, maxUse: 18, lead: 3, maxLead: 5, par: 140, pack: 20 },
+  { sku: "BAK-BUN-24", name: "Brioche burger buns", category: "bakery", unit: "pcs", stock: 54, cost: 3500, location: "Bakery rack", avgUse: 30, maxUse: 45, lead: 1, maxLead: 2, par: 144, pack: 24 },
+  { sku: "BAK-PBASE25", name: "Pizza bases 10in", category: "bakery", unit: "pcs", stock: 206.4, cost: 6500, location: "Bakery rack", avgUse: 22, maxUse: 34, lead: 2, maxLead: 3, par: 168, pack: 24 },
+  { sku: "BEV-BEER-26", name: "Nepal lager 330ml", category: "beverage", unit: "btl", stock: 462, cost: 28000, location: "Bar · cooler", avgUse: 36, maxUse: 60, lead: 2, maxLead: 4, par: 360, pack: 24 },
+  { sku: "BEV-WHISK27", name: "Blended whisky", category: "beverage", unit: "ltr", stock: 15.8, cost: 380000, location: "Bar · lockup", avgUse: 1.4, maxUse: 2.5, lead: 3, maxLead: 6, par: 24, pack: 6 },
+  { sku: "BEV-COLA-28", name: "Cola 330ml", category: "beverage", unit: "can", stock: 391.5, cost: 6000, location: "Bar · cooler", avgUse: 40, maxUse: 65, lead: 2, maxLead: 3, par: 288, pack: 24 },
+  { sku: "BEV-TEA-29", name: "Tea leaves", category: "beverage", unit: "kg", stock: 20, cost: 85000, location: "Bar · dry", avgUse: 1.1, maxUse: 1.8, lead: 4, maxLead: 6, par: 16, pack: 2 },
+  { sku: "DIS-NAPKI30", name: "Napkins", category: "disposable", unit: "pcs", stock: 13140, cost: 120, location: "FOH store", avgUse: 600, maxUse: 900, lead: 5, maxLead: 8, par: 11000, pack: 1000 },
+  { sku: "DES-CHOCO31", name: "Dark chocolate", category: "dessert", unit: "kg", stock: 25.6, cost: 210000, location: "Pastry fridge", avgUse: 1.2, maxUse: 2, lead: 4, maxLead: 7, par: 22, pack: 2 },
+  { sku: "DES-ICECR32", name: "Vanilla ice cream", category: "dessert", unit: "ltr", stock: 38.5, cost: 62000, location: "Freezer C", avgUse: 3, maxUse: 5, lead: 2, maxLead: 4, par: 30, pack: 5 },
 ];
 
 // ------------------------------------------------------------------- prep data
-const PREP_SHEETS: Record<string, { allergens: string; plating: string; steps: { text: string; seconds?: number }[] }> = {
-  "Chicken Momo (Steamed)": {
-    allergens: "Gluten, sesame",
-    plating: "Ten pieces in a bamboo basket, achar in a separate 60ml bowl, lemon wedge at 4 o'clock.",
-    steps: [
-      { text: "Check the steamer water level and bring to a full rolling boil." },
-      { text: "Load baskets with a 1cm gap — never stack momo directly on top of each other." },
-      { text: "Steam at full pressure.", seconds: 720 },
-      { text: "Lid away from you; check one momo is translucent and the filling reads 74°C." },
-      { text: "Plate into the basket, garnish with coriander and a sesame seed sprinkle." },
-    ],
-  },
-  "House Burger": {
-    allergens: "Gluten, egg, sesame",
-    plating: "Burger centred on the board, skewer at 45°, side in the ramekin at 3 o'clock, sauce dotted at 9.",
-    steps: [
-      { text: "Confirm the cook temperature modifier before the patty hits the grill." },
-      { text: "Press the 150g patty, season the top face only, lay it on a 220°C plancha." },
-      { text: "Sear undisturbed.", seconds: 180 },
-      { text: "Flip, season the second face, add cheese now if the modifier says so." },
-      { text: "Finish to temperature — well done 74°C, medium well 71°C, medium 68°C, rare 63°C.", seconds: 150 },
-      { text: "Toast the brioche cut-side down for 20 seconds, build base-up: sauce, lettuce, patty, onion, tomato, crown." },
-      { text: "Rest before boxing so the bun does not go soggy.", seconds: 60 },
-    ],
-  },
-  "Thakali Khana Set (Veg)": {
-    allergens: "Dairy",
-    plating: "Rice at 6 o'clock, dal at 12, tarkari at 3, achar at 9, dahi in the katori, papad upright.",
-    steps: [
-      { text: "Warm the thali plate — a cold plate kills the dal." },
-      { text: "Rice: one 250g scoop, moulded lightly, no compacting." },
-      { text: "Dal: 200ml ladle, poured at the table edge to avoid drips." },
-      { text: "Tarkari: seasonal vegetable, 150g, drained of excess oil." },
-      { text: "Achar: 30ml tomato-timur; dahi katori 60g." },
-      { text: "Final check against the allergen sheet — dahi is the only allergen on the veg set." },
-    ],
-  },
-  "Chicken Chowmein": {
-    allergens: "Gluten, soy, egg",
-    plating: "Twisted nest in the centre, garnish spring onion and a lemon cheek on the rim.",
-    steps: [
-      { text: "Blanch noodles 90 seconds, drain and toss with oil so they do not clump.", seconds: 90 },
-      { text: "Wok to full heat; scramble the egg first, then set aside." },
-      { text: "Stir-fry chicken until opaque, add onion and capsicum." },
-      { text: "Return noodles and egg, add soy and house sauce along the wok edge, not onto the noodles." },
-      { text: "Toss for 60 seconds — the wok should smell toasted, not wet.", seconds: 60 },
-    ],
-  },
-  "Tandoori Chicken (Half)": {
-    allergens: "Dairy",
-    plating: "Half bird on the sizzler, charred lemon and onion rings, mint chutney in the dip well.",
-    steps: [
-      { text: "Pull from the marinade — 12 hours minimum, never less." },
-      { text: "Skewer through the thigh so the bird hangs evenly." },
-      { text: "Tandoor at 300°C, 8 minutes first side.", seconds: 480 },
-      { text: "Turn, baste with butter, 6 minutes more.", seconds: 360 },
-      { text: "Probe the thigh: 74°C minimum. Rest 3 minutes before plating.", seconds: 180 },
-    ],
-  },
-};
-
 export function seedIfEmpty(): { seeded: boolean } {
   migrate();
   const existing = get<{ value: string }>("SELECT value FROM settings WHERE key = 'seed_version'");
@@ -453,19 +383,15 @@ export function seedAll(): void {
     const tables = seedTables(sections);
     const categories = seedCategories();
     const menu = seedMenu(categories);
-    seedPrepSheets(menu);
-    const vendors = seedVendors();
-    const inventory = seedInventory(vendors);
-    seedRecipes(menu, inventory);
+    const inventory = seedInventory();
     seedQrTokens(tables);
     seedBusinessDay();
     seedLiveService(tables, menu, staff, rnd);
-    seedHosting(tables, rnd);
     seedScheduling(staff, rnd);
     seedInventoryOps(inventory, staff, rnd);
-    seedPurchasing(vendors, inventory, rnd);
   });
   seedHistory(rnd);
+  configureDemoSellableStock();
 }
 
 function seedSettings(): void {
@@ -579,8 +505,8 @@ function seedMenu(categories: Map<string, string>): Map<string, { id: string; na
     run(
       `INSERT INTO menu_items
         (id, category_id, name, description, price, cost, course, station, allergens, prep_minutes,
-         emoji, is_available, is_featured, sort_order, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+         emoji, is_available, is_featured, sort_order, created_at, updated_at, requires_preparation)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
       id,
       categories.get(seed.category) ?? null,
       seed.name,
@@ -595,6 +521,7 @@ function seedMenu(categories: Map<string, string>): Map<string, { id: string; na
       index,
       nowStamp(),
       nowStamp(),
+      requiresPreparationByDefault(seed.name) ? 1 : 0,
     );
     for (const group of seed.groups ?? []) {
       const groupId = uuid();
@@ -659,53 +586,7 @@ function seedMenu(categories: Map<string, string>): Map<string, { id: string; na
   return items;
 }
 
-function seedPrepSheets(menu: Map<string, { id: string }>): void {
-  for (const [name, sheet] of Object.entries(PREP_SHEETS)) {
-    const item = menu.get(name);
-    if (!item) continue;
-    const station = get<{ station: string }>("SELECT station FROM menu_items WHERE id = ?", item.id)?.station ?? "grill";
-    run(
-      `INSERT INTO prep_sheets (id, menu_item_id, station, allergens, plating, steps, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      uuid(),
-      item.id,
-      station,
-      sheet.allergens,
-      sheet.plating,
-      JSON.stringify(sheet.steps),
-      nowStamp(),
-    );
-  }
-}
-
-function seedVendors(): Map<string, string> {
-  const ids = new Map<string, string>();
-  for (const vendor of VENDORS) {
-    const id = uuid();
-    ids.set(vendor.id, id);
-    run(
-      `INSERT INTO vendors (id, name, contact_name, email, phone, address, account_number,
-        payment_terms, min_order, lead_time_days, edi_enabled, cutoff_time, preferred, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-      id,
-      vendor.name,
-      vendor.contact,
-      vendor.email,
-      vendor.phone,
-      vendor.address,
-      `ACC-${vendor.id.slice(2).toUpperCase()}`,
-      vendor.terms,
-      Math.round(vendor.minOrder * 100),
-      vendor.lead,
-      vendor.edi,
-      vendor.cutoff,
-      vendor.preferred,
-    );
-  }
-  return ids;
-}
-
-function seedInventory(vendors: Map<string, string>): Map<string, { id: string; name: string; unit: string }> {
+function seedInventory(): Map<string, { id: string; name: string; unit: string }> {
   const items = new Map<string, { id: string; name: string; unit: string }>();
   for (const seed of INVENTORY) {
     const id = uuid();
@@ -730,89 +611,11 @@ function seedInventory(vendors: Map<string, string>): Map<string, { id: string; 
       seed.par,
       seed.pack,
       0,
-      vendors.get(seed.vendor) ?? null,
+      null,
     );
     items.set(seed.name, { id, name: seed.name, unit: seed.unit });
   }
   return items;
-}
-
-/**
- * Bill of materials. Quantities are per single portion in the ingredient's base
- * unit; costs drive recipe costing, P-Mix contribution and food-cost %.
- */
-const RECIPES: Record<string, [string, number][]> = {
-  "Chicken Momo (Steamed)": [["Flour (maida)", 0.12], ["Chicken breast", 0.16], ["Onions", 0.05], ["Tomatoes", 0.04], ["House masala mix", 0.006]],
-  "Fried Momo": [["Flour (maida)", 0.12], ["Chicken breast", 0.16], ["Cooking oil", 0.05], ["Onions", 0.05]],
-  "Chilli Chicken": [["Chicken breast", 0.22], ["Capsicum", 0.08], ["Onions", 0.07], ["Cooking oil", 0.04], ["House masala mix", 0.01]],
-  "Vegetable Spring Roll": [["Flour (maida)", 0.1], ["Cabbage", 0.12], ["Cooking oil", 0.05]],
-  "Paneer Pakoda": [["Paneer", 0.15], ["Flour (maida)", 0.06], ["Cooking oil", 0.06]],
-  "Chicken Wings": [["Chicken leg quarters", 0.3], ["Cooking oil", 0.05], ["Sugar", 0.01]],
-  "Tandoori Chicken (Half)": [["Chicken leg quarters", 0.6], ["Yoghurt (dahi)", 0.08], ["Butter", 0.02], ["House masala mix", 0.015]],
-  "Chicken Tikka": [["Chicken breast", 0.25], ["Yoghurt (dahi)", 0.06], ["House masala mix", 0.012]],
-  "Paneer Tikka": [["Paneer", 0.2], ["Capsicum", 0.08], ["Yoghurt (dahi)", 0.05]],
-  "Tandoori Roti": [["Flour (maida)", 0.06]],
-  "Butter Naan": [["Flour (maida)", 0.09], ["Butter", 0.015], ["Yoghurt (dahi)", 0.02]],
-  "Thakali Khana Set (Veg)": [["Basmati rice", 0.25], ["Lentils (masoor dal)", 0.09], ["Potatoes", 0.12], ["Tomatoes", 0.06], ["Yoghurt (dahi)", 0.06], ["Cooking oil", 0.03]],
-  "Thakali Set (Chicken)": [["Basmati rice", 0.25], ["Lentils (masoor dal)", 0.09], ["Chicken breast", 0.18], ["Tomatoes", 0.06], ["Yoghurt (dahi)", 0.06], ["Cooking oil", 0.03]],
-  "Butter Chicken": [["Chicken breast", 0.26], ["Tomatoes", 0.12], ["Butter", 0.035], ["Full cream milk", 0.05], ["House masala mix", 0.014]],
-  "Dal Bhat Tarkari": [["Basmati rice", 0.28], ["Lentils (masoor dal)", 0.1], ["Potatoes", 0.1], ["Cooking oil", 0.03]],
-  "Mutton Curry": [["Mutton (bone-in)", 0.3], ["Onions", 0.1], ["Tomatoes", 0.08], ["House masala mix", 0.016]],
-  "Paneer Butter Masala": [["Paneer", 0.2], ["Tomatoes", 0.12], ["Butter", 0.03], ["Full cream milk", 0.04]],
-  "Veg Chowmein": [["Flour (maida)", 0.15], ["Cabbage", 0.1], ["Capsicum", 0.05], ["Onions", 0.05], ["Cooking oil", 0.04]],
-  "Chicken Chowmein": [["Flour (maida)", 0.15], ["Chicken breast", 0.1], ["Eggs", 1], ["Cabbage", 0.08], ["Cooking oil", 0.04]],
-  "Egg Fried Rice": [["Basmati rice", 0.25], ["Eggs", 2], ["Cooking oil", 0.03]],
-  "Chicken Biryani": [["Basmati rice", 0.3], ["Chicken leg quarters", 0.25], ["Yoghurt (dahi)", 0.05], ["House masala mix", 0.015]],
-  "Mixed Schezwan Noodles": [["Flour (maida)", 0.15], ["Chicken breast", 0.09], ["Capsicum", 0.06], ["Cooking oil", 0.04]],
-  "Margherita Pizza": [["Pizza bases 10in", 1], ["Mozzarella", 0.14], ["Tomatoes", 0.1], ["Butter", 0.01]],
-  "Chicken Tikka Pizza": [["Pizza bases 10in", 1], ["Mozzarella", 0.14], ["Chicken breast", 0.12], ["Tomatoes", 0.08], ["Onions", 0.04]],
-  "House Burger": [["Brioche burger buns", 1], ["Ground beef", 0.15], ["Eggs", 1], ["Onions", 0.03], ["Tomatoes", 0.04], ["Potatoes", 0.18], ["Cooking oil", 0.03]],
-  "Chicken Burger": [["Brioche burger buns", 1], ["Chicken leg quarters", 0.18], ["Flour (maida)", 0.04], ["Cabbage", 0.04], ["Cooking oil", 0.05]],
-  "Crispy Fries": [["Potatoes", 0.28], ["Cooking oil", 0.05]],
-  "Cheesy Garlic Bread": [["Flour (maida)", 0.12], ["Mozzarella", 0.08], ["Butter", 0.025]],
-  "Gulab Jamun (2 pcs)": [["Full cream milk", 0.08], ["Sugar", 0.06], ["Flour (maida)", 0.03]],
-  "Vanilla Ice Cream": [["Vanilla ice cream", 0.16]],
-  "Chocolate Brownie": [["Dark chocolate", 0.07], ["Butter", 0.04], ["Sugar", 0.05], ["Eggs", 1], ["Vanilla ice cream", 0.08]],
-  Kheer: [["Basmati rice", 0.05], ["Full cream milk", 0.22], ["Sugar", 0.04]],
-  "Masala Chiya": [["Tea leaves", 0.008], ["Full cream milk", 0.18], ["Sugar", 0.015]],
-  "Fresh Lime Soda": [["Lemons", 0.06], ["Sugar", 0.02], ["Cola 330ml", 0]],
-  "Mango Lassi": [["Yoghurt (dahi)", 0.18], ["Sugar", 0.03], ["Full cream milk", 0.05]],
-  "Soft Drink": [["Cola 330ml", 1]],
-  "Cold Coffee": [["Full cream milk", 0.22], ["Tea leaves", 0.01], ["Sugar", 0.025]],
-  "Mineral Water 1L": [["Napkins", 0]],
-  "Nepal Lager": [["Nepal lager 330ml", 1]],
-  "Whisky 60ml": [["Blended whisky", 0.06]],
-  "House Cocktail": [["Blended whisky", 0.05], ["Lemons", 0.03], ["Sugar", 0.02]],
-  "Virgin Mocktail": [["Lemons", 0.05], ["Sugar", 0.03]],
-};
-
-function seedRecipes(menu: Map<string, { id: string }>, inventory: Map<string, { id: string }>): void {
-  for (const [itemName, components] of Object.entries(RECIPES)) {
-    const item = menu.get(itemName);
-    if (!item) continue;
-    for (const [ingredientName, quantity] of components) {
-      const ingredient = inventory.get(ingredientName);
-      if (!ingredient || quantity <= 0) continue;
-      run(
-        `INSERT OR IGNORE INTO recipes (menu_item_id, inventory_item_id, quantity_required, is_modifier, modifier_id)
-         VALUES (?, ?, ?, 0, '')`,
-        item.id,
-        ingredient.id,
-        quantity,
-      );
-    }
-  }
-  // Derive each menu item's theoretical portion cost from its BOM.
-  const rows = all<{ id: string; cost: number }>(
-    `SELECT mi.id AS id, COALESCE(SUM(r.quantity_required * ii.unit_cost), 0) AS cost
-       FROM menu_items mi
-       LEFT JOIN recipes r ON r.menu_item_id = mi.id
-       LEFT JOIN inventory_items ii ON ii.id = r.inventory_item_id
-      GROUP BY mi.id`,
-  );
-  for (const row of rows) {
-    run("UPDATE menu_items SET cost = ? WHERE id = ?", Math.round(row.cost), row.id);
-  }
 }
 
 function seedQrTokens(tables: { id: string; label: string }[]): void {

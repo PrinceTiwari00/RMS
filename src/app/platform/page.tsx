@@ -111,12 +111,12 @@ function PlatformAuth({
           <span className="flex size-11 items-center justify-center rounded-2xl bg-brand-500 text-sm font-black text-white">RMS</span>
           <div>
             <p className="text-base font-extrabold leading-tight">Platform console</p>
-            <p className="text-[11px] text-stage-soft">Super administration · restaurant registry</p>
+            <p className="text-xs text-stage-soft">Super administration · restaurant registry</p>
           </div>
         </div>
 
         <div className="relative my-10 max-w-md">
-          <p className="text-[11px] font-black uppercase tracking-[0.12em] text-brand-300">One deployment, many restaurants</p>
+          <p className="text-xs font-black uppercase tracking-[0.12em] text-brand-300">One deployment, many restaurants</p>
           <h1 className="mt-3 text-3xl font-black leading-tight lg:text-[40px]">
             Create a restaurant.
             <br />
@@ -134,14 +134,14 @@ function PlatformAuth({
             ].map(([icon, title, detail]) => (
               <div key={title} className="rounded-xl border border-stage-rule bg-stage-raised p-3">
                 <Icon name={icon as "lock"} className="size-4 text-brand-300" />
-                <p className="mt-2 text-[12px] font-bold">{title}</p>
-                <p className="mt-1 text-[10px] leading-relaxed text-stage-soft">{detail}</p>
+                <p className="mt-2 text-xs font-bold">{title}</p>
+                <p className="mt-1 text-caption leading-relaxed text-stage-soft">{detail}</p>
               </div>
             ))}
           </div>
         </div>
 
-        <p className="relative text-[11px] text-stage-soft">
+        <p className="relative text-xs text-stage-soft">
           <Link href="/login" className="font-bold text-brand-300 hover:underline">
             Restaurant staff sign-in →
           </Link>
@@ -151,7 +151,7 @@ function PlatformAuth({
       <section className="flex items-center justify-center bg-paper px-4 py-10 lg:px-10">
         <div className="w-full max-w-md">
           {fatal && (
-            <p role="alert" className="mb-3 rounded-xl bg-late-soft px-3 py-2.5 text-[12px] font-semibold text-late">
+            <p role="alert" className="mb-3 rounded-xl bg-late-soft px-3 py-2.5 text-xs font-semibold text-late">
               {fatal}
             </p>
           )}
@@ -164,7 +164,7 @@ function PlatformAuth({
               onDone={onAuthenticated}
             />
           )}
-          <p className="mt-4 text-center text-[11px] text-ink-faint">
+          <p className="mt-4 text-center text-xs text-ink-faint">
             Looking for your restaurant? <Link href="/login" className="font-bold text-brand-700 hover:underline">Open the staff PIN pad</Link>
           </p>
         </div>
@@ -207,11 +207,11 @@ function PlatformSignInForm({
 
   return (
     <div className="card card-pad">
-      <p className="text-[10px] font-black uppercase tracking-[0.1em] text-brand-600">Super admin</p>
+      <p className="text-caption font-black uppercase tracking-[0.1em] text-brand-600">Super admin</p>
       <h2 className="mt-1 text-xl font-black text-ink">Sign in to the platform</h2>
-      <p className="mt-1 text-[11px] text-ink-faint">This is a separate account from restaurant staff PINs.</p>
+      <p className="mt-1 text-xs text-ink-faint">This is a separate account from restaurant staff PINs.</p>
 
-      {error && <p role="alert" className="mt-3 rounded-xl bg-late-soft px-3 py-2 text-[12px] font-semibold text-late">{error}</p>}
+      {error && <p role="alert" className="mt-3 rounded-xl bg-late-soft px-3 py-2 text-xs font-semibold text-late">{error}</p>}
 
       <div className="mt-4 grid gap-3">
         <Field label="Email">
@@ -237,13 +237,13 @@ function PlatformSignInForm({
       </div>
 
       {demoMode && demoCredentials && (
-        <div className="mt-4 rounded-xl border border-warn/25 bg-warn-soft px-3 py-2.5 text-[11px] font-semibold leading-relaxed text-warn">
+        <div className="mt-4 rounded-xl border border-warn/25 bg-warn-soft px-3 py-2.5 text-xs font-semibold leading-relaxed text-warn">
           <p className="font-bold">Demo platform account</p>
           <p className="mt-0.5 font-mono">{demoCredentials.email}</p>
           <p className="font-mono">{demoCredentials.password}</p>
           <button
             type="button"
-            className="btn btn-ghost mt-2 w-full !py-1.5 !text-[11px]"
+            className="btn btn-ghost mt-2 w-full !py-1.5 !text-xs"
             onClick={() => {
               setEmail(demoCredentials.email);
               setPassword(demoCredentials.password);
@@ -287,16 +287,16 @@ function PlatformSetupForm({ tokenConfigured, onDone }: { tokenConfigured: boole
   return (
     <div className="card overflow-hidden">
       <div className="border-b border-rule px-5 py-4">
-        <p className="text-[10px] font-black uppercase tracking-[0.1em] text-brand-600">First run</p>
+        <p className="text-caption font-black uppercase tracking-[0.1em] text-brand-600">First run</p>
         <h2 className="mt-1 text-xl font-black text-ink">Create the platform owner</h2>
-        <p className="mt-1 text-[11px] text-ink-faint">
+        <p className="mt-1 text-xs text-ink-faint">
           This account creates restaurants. It is not a restaurant login and holds no restaurant permissions.
         </p>
       </div>
 
       <div className="p-5">
         {!tokenConfigured && (
-          <div className="mb-4 flex items-start gap-2 rounded-xl border border-warn/25 bg-warn-soft px-3 py-3 text-[11px] font-semibold leading-relaxed text-warn">
+          <div className="mb-4 flex items-start gap-2 rounded-xl border border-warn/25 bg-warn-soft px-3 py-3 text-xs font-semibold leading-relaxed text-warn">
             <Icon name="alert" className="mt-0.5 size-4 shrink-0" />
             <p>
               <strong>Setup is locked by the deployer.</strong>
@@ -306,7 +306,7 @@ function PlatformSetupForm({ tokenConfigured, onDone }: { tokenConfigured: boole
             </p>
           </div>
         )}
-        {error && <p role="alert" className="mb-4 rounded-xl bg-late-soft px-3 py-2.5 text-[12px] font-semibold text-late">{error}</p>}
+        {error && <p role="alert" className="mb-4 rounded-xl bg-late-soft px-3 py-2.5 text-xs font-semibold text-late">{error}</p>}
 
         <div className="grid gap-3">
           <Field label="Your name">
@@ -335,7 +335,7 @@ function PlatformSetupForm({ tokenConfigured, onDone }: { tokenConfigured: boole
             {busy ? <Spinner className="size-4" /> : <Icon name="lock" className="size-4" />}
             {busy ? "Creating platform…" : "Create platform account"}
           </Button>
-          <p className="text-center text-[10px] leading-relaxed text-ink-faint">
+          <p className="text-center text-caption leading-relaxed text-ink-faint">
             Remove <code>RMS_SETUP_TOKEN</code> from the runtime environment after this step.
           </p>
         </div>

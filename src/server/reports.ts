@@ -1,11 +1,17 @@
+import { CASH_DENOMINATIONS as DENOMINATIONS } from "@/domain/reconciliation";
+import { can } from "@/domain/permissions";
+import { conflict, forbidden } from "@/server/errors";
+import { ensureDay, type BusinessDayRow } from "@/server/business-days";
+import { closeReconciliation } from "@/server/reconciliation";
+import type { ReconcileCloseInput } from "@/types/reconciliation";
 /**
  * Analytics service — the executive dashboard, the Product-Mix (menu engineering)
  * matrix and end-of-day Z-report reconciliation.
  *
  * Every figure is derived from the frozen money columns written at close, never
  * from the current menu price, so a price change today cannot rewrite last week's
- * numbers. A closed Z-report is stored as an immutable JSON payload: reopening the
- * same day later must show exactly what the manager signed off.
+ * numbers. A closed Z-report is an immutable JSON payload. Corrections belong to
+ * an open business day and preserve the original manager's closing record.
  */
 import { all, get, run, tx, uuid } from "@/db/client";
 import { badRequest } from "@/server/router";
@@ -14,6 +20,7 @@ import { getSettings } from "@/server/settings";
 import { tipPayoutByServer, tenderLabel } from "@/server/checkout";
 import { laborSummary } from "@/server/labor";
 import { getInventoryItems } from "@/server/inventory";
+import { dayBookReport } from "@/server/daybook";
 import { productMix, QUADRANT_META, type PmixInput, type Quadrant } from "@/domain/pmix";
 import { ratioPercent, roundToRupee } from "@/domain/money";
 import { businessDateNow, dateRange, formatClock, formatDay, nowStamp, shiftDate, today } from "@/domain/time";
@@ -21,17 +28,7 @@ import { LABOR_TARGET } from "@/domain/labor";
 import type { BusinessDay, ExecutiveReport, PmixReport, SalesPoint, SessionUser, ZReport } from "@/types";
 
 /** Nepali currency denominations for drawer reconciliation. */
-export const DENOMINATIONS: { label: string; value: number; kind: "note" | "coin" }[] = [
-  { label: "Rs 1,000", value: 100000, kind: "note" },
-  { label: "Rs 500", value: 50000, kind: "note" },
-  { label: "Rs 100", value: 10000, kind: "note" },
-  { label: "Rs 50", value: 5000, kind: "note" },
-  { label: "Rs 20", value: 2000, kind: "note" },
-  { label: "Rs 10", value: 1000, kind: "note" },
-  { label: "Rs 5", value: 500, kind: "note" },
-  { label: "Rs 2 coin", value: 200, kind: "coin" },
-  { label: "Rs 1 coin", value: 100, kind: "coin" },
-];
+export { CASH_DENOMINATIONS as DENOMINATIONS } from "@/domain/reconciliation";
 
 export const CHANNEL_LABELS: Record<string, string> = {
   dine_in: "Dine-in",
@@ -41,36 +38,10 @@ export const CHANNEL_LABELS: Record<string, string> = {
 };
 
 // ------------------------------------------------------------------ business day
-interface DayRow {
-  id: string;
-  business_date: string;
-  opened_at: string;
-  closed_at: string | null;
-  opening_float: number;
-  expected_cash: number;
-  counted_cash: number | null;
-  variance: number | null;
-  status: string;
-  notes: string;
-  closed_by: string | null;
-}
+type DayRow = BusinessDayRow;
 
-/** Get the day's row, opening one if the till has not been started yet. */
-export function ensureBusinessDay(date: string, actor: SessionUser | null = null): DayRow {
-  const existing = get<DayRow>("SELECT * FROM business_days WHERE business_date = ?", date);
-  if (existing) return existing;
-  const settings = getSettings();
-  const id = uuid();
-  run(
-    "INSERT INTO business_days (id, business_date, opened_at, opening_float, status) VALUES (?, ?, ?, ?, 'open')",
-    id,
-    date,
-    nowStamp(),
-    settings.cashFloat,
-  );
-  audit(actor, "day.open", "business_day", id, `${date} opened with a float of Rs ${(settings.cashFloat / 100).toFixed(2)}`);
-  return get<DayRow>("SELECT * FROM business_days WHERE business_date = ?", date)!;
-}
+/** Existing callers share the same persisted opening/carryover rules. */
+export function ensureBusinessDay(date: string, actor: SessionUser | null = null): DayRow { return ensureDay(date, actor); }
 
 export function getBusinessDays(limit = 30): BusinessDay[] {
   return all<DayRow & { live_sales: number; live_checks: number }>(
@@ -146,9 +117,9 @@ function salesAgg(from: string, to: string): OrderAgg {
 /** Actual consumption cost from the BOM ledger, over a date range. */
 function foodCostFor(from: string, to: string): number {
   const row = get<{ cost: number }>(
-    `SELECT COALESCE(SUM(ABS(it.delta) * ii.unit_cost * 100), 0) AS cost
+    `SELECT COALESCE(SUM(ABS(it.delta) * ii.unit_cost), 0) AS cost
        FROM inventory_transactions it JOIN inventory_items ii ON ii.id = it.inventory_item_id
-      WHERE it.reason = 'sale' AND date(it.created_at) BETWEEN ? AND ?`,
+      WHERE it.reason = 'sale' AND COALESCE(it.business_date,date(it.created_at)) BETWEEN ? AND ?`,
     from,
     to,
   );
@@ -409,15 +380,13 @@ export function buildZReport(date: string): ZReport {
   const labor = laborSummary(date, date, { min: settings.laborTargetMin, max: settings.laborTargetMax });
   const foodCost = foodCostFor(date, date);
 
-  const tenders = all<{ method: string; amount: number; tips: number; count: number }>(
-    `SELECT p.method, COALESCE(SUM(p.amount), 0) AS amount, COALESCE(SUM(p.tip), 0) AS tips, COUNT(*) AS count
-       FROM payments p JOIN orders o ON o.id = p.order_id
-      WHERE o.status = 'closed' AND o.business_date = ? GROUP BY p.method ORDER BY amount DESC`,
-    date,
-  );
-  const cashTendered = tenders.filter((row) => row.method === "cash").reduce((total, row) => total + Number(row.amount), 0);
-  const cashTips = tenders.filter((row) => row.method === "cash").reduce((total, row) => total + Number(row.tips), 0);
-  const expectedCash = day.opening_float + cashTendered;
+  const book = dayBookReport(date);
+  const paymentTips = new Map(all<{id:string;tip:number}>("SELECT p.id,p.tip FROM payments p LEFT JOIN orders o ON o.id=p.order_id WHERE p.status='captured' AND COALESCE(p.business_date,o.business_date,substr(p.created_at,1,10))=?",date).map(row=>[row.id,row.tip]));
+  const tenders = ["cash","bank"].map(method => {
+    const entries = book.entries.filter(entry=>entry.source==="pos" && entry.method===method);
+    return {method,amount:entries.reduce((sum,entry)=>sum+entry.amount,0),tips:entries.reduce((sum,entry)=>sum+(paymentTips.get(entry.id.slice(4))??0),0),count:entries.length};
+  }).filter(row=>row.count>0);
+  const expectedCash = day.opening_float + book.totals.cashPos + book.totals.cashIncome - book.totals.cashExpenses;
 
   const discounts = all<{ reason: string; amount: number; count: number }>(
     `SELECT COALESCE(NULLIF(reason, ''), 'Unspecified') AS reason, SUM(amount) AS amount, COUNT(*) AS count
@@ -485,6 +454,9 @@ export function buildZReport(date: string): ZReport {
     })),
     cash: {
       openingFloat: day.opening_float,
+      posCollections: book.totals.cashPos,
+      dayBookIncome: book.totals.cashIncome,
+      dayBookExpenses: book.totals.cashExpenses,
       expectedCash,
       countedCash: day.counted_cash,
       variance: day.variance,
@@ -517,91 +489,20 @@ export interface CountInput {
 }
 
 /** Close the day: freeze the Z-report, post the drawer count, stamp the day. */
-export function closeBusinessDay(
-  date: string,
-  input: { counts?: CountInput[]; notes?: string },
-  actor: SessionUser | null,
-): ZReport {
-  const openTickets = Number(
-    get<{ n: number }>("SELECT COUNT(*) AS n FROM orders WHERE status IN ('open','sent') AND business_date = ?", date)?.n ?? 0,
-  );
-  if (openTickets) throw badRequest(`${openTickets} ticket(s) are still open for ${date} — close them before the Z-report`);
-
-  const day = ensureBusinessDay(date, actor);
-  if (day.status === "closed") throw badRequest(`${date} has already been closed`);
-
-  const report = buildZReport(date);
-  const counted = (input.counts ?? []).reduce((total, entry) => {
-    const denomination = DENOMINATIONS.find((candidate) => candidate.label === entry.denomination);
-    if (!denomination) throw badRequest(`Unknown denomination ${entry.denomination}`);
-    const notes = Math.max(0, Math.round(Number(entry.counted)));
-    if (!Number.isFinite(notes)) throw badRequest("Note count must be a number");
-    return total + notes * denomination.value;
-  }, day.opening_float);
-
-  const stamp = nowStamp();
-  tx(() => {
-    run("DELETE FROM cash_counts WHERE business_day_id = ?", day.id);
-    for (const entry of input.counts ?? []) {
-      const denomination = DENOMINATIONS.find((candidate) => candidate.label === entry.denomination);
-      if (!denomination) continue;
-      run(
-        `INSERT INTO cash_counts (id, business_day_id, denomination, expected_count, counted_count, counted_by, created_at)
-         VALUES (?, ?, ?, 0, ?, ?, ?)`,
-        uuid(),
-        day.id,
-        denomination.label,
-        Math.max(0, Math.round(Number(entry.counted))),
-        actor?.name ?? "system",
-        stamp,
-      );
-    }
-    run(
-      `UPDATE business_days SET status = 'closed', closed_at = ?, closed_by = ?, expected_cash = ?, counted_cash = ?,
-         variance = ?, notes = ? WHERE id = ?`,
-      stamp,
-      actor?.name ?? "system",
-      report.cash.expectedCash,
-      counted,
-      counted - report.cash.expectedCash,
-      String(input.notes ?? "").slice(0, 280),
-      day.id,
-    );
-    run(
-      "INSERT INTO z_reports (id, business_day_id, business_date, generated_at, payload) VALUES (?, ?, ?, ?, ?)",
-      uuid(),
-      day.id,
-      date,
-      stamp,
-      JSON.stringify({ ...report, status: "closed", generatedAt: stamp, closedAt: stamp, closedBy: actor?.name ?? "system", cash: { ...report.cash, countedCash: counted, variance: counted - report.cash.expectedCash, notes: String(input.notes ?? "") } }),
-    );
-  });
-  audit(actor, "day.close", "business_day", day.id, `${date}: Rs ${(report.netSales / 100).toFixed(2)} net, ${report.checks} checks`);
-  return {
-    ...buildZReport(date),
-    status: "closed",
-    generatedAt: stamp,
-    closedAt: stamp,
-    closedBy: actor?.name ?? "system",
-    cash: { ...report.cash, countedCash: counted, variance: counted - report.cash.expectedCash },
-  };
+export function closeBusinessDay(date: string, input: ReconcileCloseInput, actor: SessionUser | null): ZReport {
+  return closeReconciliation(date, input, actor, () => buildZReport(date));
 }
 
-/** Reopen a closed day (manager only) — clears the frozen payload. */
+/** Closed reports stay frozen. Corrections are recorded on an open day. */
 export function reopenBusinessDay(date: string, actor: SessionUser | null): void {
-  const day = ensureBusinessDay(date, actor);
-  if (day.status !== "closed") throw badRequest(`${date} is not closed`);
-  tx(() => {
-    run("DELETE FROM z_reports WHERE business_day_id = ?", day.id);
-    run("UPDATE business_days SET status = 'open', closed_at = NULL, closed_by = NULL WHERE id = ?", day.id);
-  });
-  audit(actor, "day.reopen", "business_day", day.id, date);
+  if (!actor || !can(actor.permissions, "reports.zreport")) throw forbidden("Reconcile Day requires reports.zreport permission");
+  throw conflict("Closed Z Reports are permanent. Record an income or expense correction on an open business day and reference the original report in its note.");
 }
 
-/** Expected cash by denomination, for pre-filling the count sheet. */
+/** Legacy theoretical breakdown; this is never used as a physical cash count. */
 export function expectedDrawer(date?: string) {
   const report = buildZReport(date ?? businessDateNow());
-  let remaining = report.cash.expectedCash;
+  let remaining = Math.max(0, report.cash.expectedCash);
   return DENOMINATIONS.map((denomination) => {
     const notes = Math.floor(remaining / denomination.value);
     remaining -= notes * denomination.value;

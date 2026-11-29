@@ -71,9 +71,9 @@ export function HardwareSection({ draft, onChange, categories, stations, canEdit
           <div key={stat.label} className="card flex items-center gap-3 p-3.5">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-paper-sunken text-ink-soft"><Icon name={stat.icon} className="size-[18px]" /></span>
             <div className="min-w-0">
-              <p className="truncate text-[10px] font-bold uppercase tracking-wider text-ink-faint">{stat.label}</p>
+              <p className="truncate text-caption font-bold uppercase tracking-wider text-ink-faint">{stat.label}</p>
               <p className="tnum mt-0.5 text-xl font-black leading-none text-ink">{stat.value}</p>
-              <p className="mt-1 truncate text-[10px] text-ink-faint">{stat.detail}</p>
+              <p className="mt-1 truncate text-caption text-ink-faint">{stat.detail}</p>
             </div>
           </div>
         ))}
@@ -102,7 +102,7 @@ export function HardwareSection({ draft, onChange, categories, stations, canEdit
         ) : (
           <div className="overflow-x-auto">
             <div className="min-w-[850px]">
-              <div className="grid grid-cols-[minmax(170px,1.1fr)_minmax(160px,1fr)_100px_110px_90px_130px_36px] items-center gap-3 border-b border-rule px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-ink-faint">
+              <div className="grid grid-cols-[minmax(170px,1.1fr)_minmax(160px,1fr)_100px_110px_90px_130px_36px] items-center gap-3 border-b border-rule px-2 pb-2 text-caption font-bold uppercase tracking-wider text-ink-faint">
                 <span>Printer</span><span>Network address</span><span>Paper</span><span>Code page</span><span>Status</span><span>Connection</span><span />
               </div>
               {printers.map((printer) => {
@@ -111,11 +111,11 @@ export function HardwareSection({ draft, onChange, categories, stations, canEdit
                   <div key={printer.id} className="grid grid-cols-[minmax(170px,1.1fr)_minmax(160px,1fr)_100px_110px_90px_130px_36px] items-center gap-3 border-b border-rule px-2 py-3 last:border-0">
                     <button type="button" disabled={!canEdit} onClick={() => setEditingPrinter(printer)} className="flex min-w-0 items-center gap-2.5 text-left">
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-paper-sunken text-ink-soft"><Icon name="print" className="size-4" /></span>
-                      <span className="min-w-0"><span className="block truncate text-[12px] font-extrabold text-ink hover:text-brand-700">{printer.name || "Unnamed printer"}</span><span className="block text-[10px] capitalize text-ink-faint">{printer.kind} station</span></span>
+                      <span className="min-w-0"><span className="block truncate text-xs font-extrabold text-ink hover:text-brand-700">{printer.name || "Unnamed printer"}</span><span className="block text-caption capitalize text-ink-faint">{printer.kind} station</span></span>
                     </button>
-                    <code className="truncate rounded-md bg-paper-sunken px-2 py-1 text-[11px] text-ink-soft">{printer.host || "Not set"}:{printer.port}</code>
-                    <span className="text-[12px] font-semibold text-ink-soft">{printer.paperWidth} mm</span>
-                    <span className="font-mono text-[11px] text-ink-soft">{printer.codePage}</span>
+                    <code className="truncate rounded-md bg-paper-sunken px-2 py-1 text-xs text-ink-soft">{printer.host || "Not set"}:{printer.port}</code>
+                    <span className="text-xs font-semibold text-ink-soft">{printer.paperWidth} mm</span>
+                    <span className="font-mono text-xs text-ink-soft">{printer.codePage}</span>
                     <Status tone={printer.enabled ? "ok" : "neutral"}>{printer.enabled ? "Enabled" : "Disabled"}</Status>
                     <div className="flex items-center gap-1.5">
                       <Button variant="ghost" size="sm" disabled={checking !== null || !printer.host} onClick={() => void checkConnection(printer)}>
@@ -142,13 +142,13 @@ export function HardwareSection({ draft, onChange, categories, stations, canEdit
             return (
               <div key={category.id} className="flex items-center gap-3 rounded-xl border border-rule p-3">
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-paper-sunken text-lg">{category.icon || "🍽"}</span>
-                <div className="min-w-0 flex-1"><p className="truncate text-[12px] font-extrabold text-ink">{category.name}</p><p className="text-[10px] text-ink-faint">{routing[category.id] ? `Routes to ${station?.name ?? routing[category.id]}` : "Uses each dish's station"}</p></div>
+                <div className="min-w-0 flex-1"><p className="truncate text-xs font-extrabold text-ink">{category.name}</p><p className="text-caption text-ink-faint">{routing[category.id] ? `Routes to ${station?.name ?? routing[category.id]}` : "Uses each dish's station"}</p></div>
                 <Icon name="arrow-right" className="size-4 shrink-0 text-ink-faint" />
                 <div className="flex min-w-0 items-center gap-2">
                   {station && <span className="size-2 shrink-0 rounded-full" style={{ background: station.color }} />}
                   <select
                     aria-label={`KDS station for ${category.name}`}
-                    className="field !w-[145px] !py-1.5 !text-[11px]"
+                    className="field !w-[145px] !py-1.5 !text-xs"
                     value={routing[category.id] ?? ""}
                     disabled={!canEdit}
                     onChange={(event) => {
@@ -189,8 +189,8 @@ export function HardwareSection({ draft, onChange, categories, stations, canEdit
                 <div key={terminal.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-rule p-3">
                   <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-paper-sunken text-ink-soft"><Icon name="card" className="size-[18px]" /></span>
                   <button type="button" disabled={!canEdit} onClick={() => setEditingTerminal(terminal)} className="min-w-0 flex-1 text-left">
-                    <p className="truncate text-[12px] font-extrabold text-ink">{terminal.name || "Unnamed reader"}</p>
-                    <p className="truncate font-mono text-[10px] text-ink-faint">{terminal.connection === "ip" ? `${terminal.address || "No IP"}:${terminal.port}` : `Bluetooth · ${terminal.address || "No SDK identifier"}`}</p>
+                    <p className="truncate text-xs font-extrabold text-ink">{terminal.name || "Unnamed reader"}</p>
+                    <p className="truncate font-mono text-caption text-ink-faint">{terminal.connection === "ip" ? `${terminal.address || "No IP"}:${terminal.port}` : `Bluetooth · ${terminal.address || "No SDK identifier"}`}</p>
                   </button>
                   <Status tone={terminal.enabled ? "info" : "neutral"}>{terminal.enabled ? terminal.connection === "ip" ? "IP reader" : "Bluetooth" : "Disabled"}</Status>
                   {terminal.connection === "ip" && (
@@ -213,7 +213,7 @@ export function HardwareSection({ draft, onChange, categories, stations, canEdit
             <ToggleRow title="Open on shift close" description="Kick the drawer when the shift cash count begins." checked={boolValue(draft.cash_drawer_shift_close)} onChange={(value) => onChange("cash_drawer_shift_close", value)} disabled={!canEdit} />
             <ToggleRow title="Manager PIN for manual open" description="Require approval for a no-sale drawer opening." checked={boolValue(draft.cash_drawer_manual_pin, true)} onChange={(value) => onChange("cash_drawer_manual_pin", value)} disabled={!canEdit} />
           </div>
-          <div className="mt-3 rounded-xl bg-paper-sunken p-3 text-[11px] leading-relaxed text-ink-soft">
+          <div className="mt-3 rounded-xl bg-paper-sunken p-3 text-xs leading-relaxed text-ink-soft">
             <strong className="text-ink">Drawer connection:</strong> RJ11/RJ12 through the enabled receipt printer using its ESC/POS kick command.
           </div>
         </Panel>
@@ -337,10 +337,10 @@ function DiscoveryModal({ open, onClose, onAdd }: { open: boolean; onClose: () =
         <TextField label="Port" type="number" value={port} onChange={setPort} />
         <Button variant="primary" disabled={busy} onClick={() => void discover()} className="mb-px"><Icon name="search" className={`size-4 ${busy ? "animate-pulse" : ""}`} />{busy ? "Scanning" : "Scan"}</Button>
       </div>
-      <p className="mt-2 text-[11px] text-ink-faint">The scan checks {subnet}.1 through {subnet}.254 and is bounded to 254 addresses.</p>
+      <p className="mt-2 text-xs text-ink-faint">The scan checks {subnet}.1 through {subnet}.254 and is bounded to 254 addresses.</p>
       <div className="mt-4">
         {busy ? (
-          <div className="py-8 text-center text-[12px] font-semibold text-ink-faint">Listening for printers on port {port}…</div>
+          <div className="py-8 text-center text-xs font-semibold text-ink-faint">Listening for printers on port {port}…</div>
         ) : scanned && devices.length === 0 ? (
           <Empty title="No listeners found" hint="Confirm the printer and RMS server share a network, then check the port and subnet." icon="print" />
         ) : (
@@ -348,7 +348,7 @@ function DiscoveryModal({ open, onClose, onAdd }: { open: boolean; onClose: () =
             {devices.map((device) => (
               <div key={device.host} className="flex items-center gap-3 rounded-xl border border-rule p-3">
                 <span className="flex size-8 items-center justify-center rounded-lg bg-ok-soft text-ok"><Icon name="print" className="size-4" /></span>
-                <div className="flex-1"><p className="font-mono text-[12px] font-bold text-ink">{device.host}:{device.port}</p><p className="text-[10px] text-ink-faint">TCP listener · {device.latencyMs} ms</p></div>
+                <div className="flex-1"><p className="font-mono text-xs font-bold text-ink">{device.host}:{device.port}</p><p className="text-caption text-ink-faint">TCP listener · {device.latencyMs} ms</p></div>
                 <Button size="sm" variant={added.includes(device.host) ? "soft" : "primary"} disabled={added.includes(device.host)} onClick={() => { onAdd(device.host, device.port); setAdded((current) => [...current, device.host]); }}>
                   {added.includes(device.host) ? <><Icon name="check" className="size-3.5" />Added</> : <><Icon name="plus" className="size-3.5" />Add</>}
                 </Button>

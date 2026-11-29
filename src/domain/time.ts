@@ -13,8 +13,19 @@ export const TZ = process.env.RMS_TZ ?? "Asia/Kathmandu";
 /** Hour (0-23) at which the previous business day ends. */
 export const BUSINESS_DAY_ROLLOVER_HOUR = 4;
 
-const partsFormatter = new Intl.DateTimeFormat("en-US", {
-  timeZone: TZ,
+export interface ClockSettings { timeZone: string; rolloverHour: number }
+let settingsReader: (() => Partial<ClockSettings> | null) | null = null;
+export function setClockSettingsReader(reader: () => Partial<ClockSettings> | null) { settingsReader = reader; }
+export function clockSettings(): ClockSettings {
+  const settings = settingsReader?.();
+  return { timeZone: settings?.timeZone || TZ, rolloverHour: Number.isInteger(settings?.rolloverHour) && settings!.rolloverHour! >= 0 && settings!.rolloverHour! <= 23 ? settings!.rolloverHour! : BUSINESS_DAY_ROLLOVER_HOUR };
+}
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function clockFormatter(timeZone: string) {
+  let formatter = formatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+  timeZone,
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
@@ -23,7 +34,11 @@ const partsFormatter = new Intl.DateTimeFormat("en-US", {
   second: "2-digit",
   weekday: "short",
   hour12: false,
-});
+    });
+    formatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
 
 export interface ZonedTime {
   /** YYYY-MM-DD in the restaurant's timezone */
@@ -48,7 +63,8 @@ export interface ZonedTime {
 const WEEKDAY_INDEX: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 
 export function zoned(at: Date = new Date()): ZonedTime {
-  const parts = partsFormatter.formatToParts(at);
+  const settings = clockSettings();
+  const parts = clockFormatter(settings.timeZone).formatToParts(at);
   const read = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
   const weekdayShort = read("weekday");
   let hour = Number(read("hour"));
@@ -70,7 +86,7 @@ export function zoned(at: Date = new Date()): ZonedTime {
     second: Number(read("second")),
     weekday: WEEKDAY_INDEX[weekdayShort] ?? 0,
     weekdayShort,
-    businessDate: hour < BUSINESS_DAY_ROLLOVER_HOUR ? shiftDate(date, -1) : date,
+    businessDate: hour < settings.rolloverHour ? shiftDate(date, -1) : date,
   };
 }
 

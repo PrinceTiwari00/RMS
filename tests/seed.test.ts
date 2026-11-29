@@ -21,13 +21,13 @@ describe("demo seed", () => {
     expect(Number(scalar("SELECT COUNT(*) FROM sections") ?? 0)).toBe(4);
     expect(Number(scalar("SELECT COUNT(*) FROM tables") ?? 0)).toBe(21);
     expect(Number(scalar("SELECT COUNT(*) FROM categories") ?? 0)).toBe(8);
-    expect(Number(scalar("SELECT COUNT(*) FROM menu_items") ?? 0)).toBe(42);
+    expect(Number(scalar("SELECT COUNT(*) FROM menu_items") ?? 0)).toBe(43);
     expect(Number(scalar("SELECT COUNT(*) FROM modifier_groups") ?? 0)).toBeGreaterThan(15);
     expect(Number(scalar("SELECT COUNT(*) FROM modifiers") ?? 0)).toBeGreaterThan(50);
-    expect(Number(scalar("SELECT COUNT(*) FROM prep_sheets") ?? 0)).toBe(5);
-    expect(Number(scalar("SELECT COUNT(*) FROM vendors") ?? 0)).toBe(5);
-    expect(Number(scalar("SELECT COUNT(*) FROM inventory_items") ?? 0)).toBe(32);
-    expect(Number(scalar("SELECT COUNT(*) FROM recipes") ?? 0)).toBeGreaterThan(90);
+    expect(Number(scalar("SELECT COUNT(*) FROM prep_sheets") ?? 0)).toBe(0);
+    expect(Number(scalar("SELECT COUNT(*) FROM vendors") ?? 0)).toBe(0);
+    expect(Number(scalar("SELECT COUNT(*) FROM inventory_items") ?? 0)).toBe(35);
+    expect(Number(scalar("SELECT COUNT(*) FROM recipes") ?? 0)).toBe(0);
   });
 
   it("leaves the floor and kitchen live", () => {
@@ -65,28 +65,24 @@ describe("demo seed", () => {
     expect(timeEntries).toBeGreaterThan(100);
   });
 
-  it("prices every menu item above its theoretical BOM cost", () => {
+  it("keeps configured sellable costs below their menu prices without generating recipe costs", () => {
     const rows = all<{ name: string; price: number; cost: number }>(
       "SELECT name, price, cost FROM menu_items WHERE cost > 0",
     );
-    expect(rows.length).toBeGreaterThan(30);
+    expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
       expect(row.price, `${row.name} price vs cost`).toBeGreaterThan(row.cost);
     }
   });
 
-  it("flags low stock so the purchasing pipeline has work to do", () => {
+  it("flags low stock for restocking without generating supplier or host activity", () => {
     const low = all<{ name: string }>(
       `SELECT name FROM inventory_items
         WHERE current_stock <= (avg_daily_usage * lead_time_days
               + (max_daily_usage * max_lead_time_days - avg_daily_usage * lead_time_days))`,
     );
     expect(low.length).toBeGreaterThan(0);
-    const drafts = Number(scalar("SELECT COUNT(*) FROM purchase_orders WHERE status = 'draft'") ?? 0);
-    expect(drafts).toBeGreaterThan(0);
-    for (const status of ["draft", "approved", "sent", "received"]) {
-      expect(Number(scalar("SELECT COUNT(*) FROM purchase_orders WHERE status = ?", status) ?? 0), status).toBeGreaterThan(0);
-    }
+    for (const table of ["purchase_orders", "po_items", "po_transmissions", "waitlist_parties", "reservations", "guest_alerts"]) expect(Number(scalar(`SELECT COUNT(*) FROM ${table}`) ?? 0), table).toBe(0);
   });
 
   it("is idempotent — a second call does not duplicate data", () => {
@@ -103,7 +99,7 @@ describe("demo seed", () => {
                 + (max_daily_usage * max_lead_time_days - avg_daily_usage * lead_time_days) AS rop
          FROM inventory_items`,
     );
-    expect(rows.length).toBe(32);
+    expect(rows.length).toBe(35);
     for (const row of rows) {
       expect(row.par, `${row.name}: par ${row.par} must exceed rop ${row.rop}`).toBeGreaterThan(row.rop);
     }

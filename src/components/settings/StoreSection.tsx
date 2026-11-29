@@ -72,8 +72,8 @@ export function StoreSection({ draft, onChange, onChangeMany, canEdit }: Setting
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-bold text-ink">Receipt & invoice logo</p>
-              <p className="mt-0.5 text-[11px] text-ink-faint">PNG, JPEG or WebP · up to 250 KB · a square mark works best.</p>
+              <p className="text-sm font-bold text-ink">Receipt & invoice logo</p>
+              <p className="mt-0.5 text-xs text-ink-faint">PNG, JPEG or WebP · up to 250 KB · a square mark works best.</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <label className={`btn btn-soft !px-3 !py-1.5 !text-xs ${canEdit ? "cursor-pointer" : "pointer-events-none opacity-40"}`}>
                   <Icon name="plus" className="size-3.5" />
@@ -90,7 +90,7 @@ export function StoreSection({ draft, onChange, onChangeMany, canEdit }: Setting
                   />
                 </label>
                 {draft.logo_data_url && (
-                  <button type="button" disabled={!canEdit} onClick={() => onChange("logo_data_url", "")} className="text-[11px] font-bold text-late hover:underline">
+                  <button type="button" disabled={!canEdit} onClick={() => onChange("logo_data_url", "")} className="text-xs font-bold text-late hover:underline">
                     Remove
                   </button>
                 )}
@@ -161,7 +161,7 @@ export function StoreSection({ draft, onChange, onChangeMany, canEdit }: Setting
       >
         <div className="overflow-x-auto">
           <div className="min-w-[650px]">
-            <div className="grid grid-cols-[minmax(120px,1fr)_110px_130px_24px_130px_90px] items-center gap-3 border-b border-rule px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-ink-faint">
+            <div className="grid grid-cols-[minmax(120px,1fr)_110px_130px_24px_130px_90px] items-center gap-3 border-b border-rule px-2 pb-2 text-caption font-bold uppercase tracking-wider text-ink-faint">
               <span>Day</span><span>Status</span><span>Opens</span><span /><span>Closes</span><span>Service</span>
             </div>
             {WEEKDAYS.map(({ day, label }) => {
@@ -169,7 +169,7 @@ export function StoreSection({ draft, onChange, onChangeMany, canEdit }: Setting
               const overnight = config.close <= config.open && !config.closed;
               return (
                 <div key={day} className="grid grid-cols-[minmax(120px,1fr)_110px_130px_24px_130px_90px] items-center gap-3 border-b border-rule px-2 py-2.5 last:border-0">
-                  <span className="text-[13px] font-bold text-ink">{label}</span>
+                  <span className="text-sm font-bold text-ink">{label}</span>
                   <div className="flex items-center gap-2">
                     <Toggle
                       checked={!config.closed}
@@ -177,7 +177,7 @@ export function StoreSection({ draft, onChange, onChangeMany, canEdit }: Setting
                       label={`${label} open`}
                       onChange={(open) => saveHours(hours.map((entry) => (entry.day === day ? { ...entry, closed: !open } : entry)))}
                     />
-                    <span className={`text-[11px] font-semibold ${config.closed ? "text-ink-faint" : "text-ok"}`}>{config.closed ? "Closed" : "Open"}</span>
+                    <span className={`text-xs font-semibold ${config.closed ? "text-ink-faint" : "text-ok"}`}>{config.closed ? "Closed" : "Open"}</span>
                   </div>
                   <input
                     aria-label={`${label} opening time`}
@@ -196,7 +196,7 @@ export function StoreSection({ draft, onChange, onChangeMany, canEdit }: Setting
                     disabled={!canEdit || config.closed}
                     onChange={(event) => saveHours(hours.map((entry) => (entry.day === day ? { ...entry, close: event.target.value } : entry)))}
                   />
-                  <span className={`text-[10px] font-bold ${overnight ? "text-warn" : "text-ink-faint"}`}>{config.closed ? "—" : overnight ? "+1 day" : "Same day"}</span>
+                  <span className={`text-caption font-bold ${overnight ? "text-warn" : "text-ink-faint"}`}>{config.closed ? "—" : overnight ? "+1 day" : "Same day"}</span>
                 </div>
               );
             })}
@@ -275,9 +275,9 @@ export function StoreSection({ draft, onChange, onChangeMany, canEdit }: Setting
                     disabled={!canEdit}
                   />
                 ) : (
-                  <div className="pb-2 text-[11px] font-semibold text-ink-faint">{draft.restaurant_name} · {period.name} menu</div>
+                  <div className="pb-2 text-xs font-semibold text-ink-faint">{draft.restaurant_name} · {period.name} menu</div>
                 )}
-                <p className="pb-2 text-[11px] text-ink-faint">
+                <p className="pb-2 text-xs text-ink-faint">
                   {period.behavior === "price_override"
                     ? `${period.priceAdjustment >= 0 ? "+" : ""}${period.priceAdjustment}% on eligible items during ${period.name}.`
                     : "The standard menu returns automatically when the period ends."}
@@ -365,10 +365,10 @@ function ReceiptPreview({ draft }: { draft: Record<string, string> }) {
   return (
     <aside className="card overflow-hidden bg-paper-sunken/60">
       <div className="border-b border-rule px-4 py-3">
-        <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">Live receipt preview</p>
+        <p className="text-xs font-bold uppercase tracking-[0.08em] text-ink-faint">Live receipt preview</p>
       </div>
       <div className="p-4">
-        <div className="mx-auto max-w-[280px] bg-white px-5 py-5 font-mono text-[10px] leading-relaxed text-ink-soft shadow-sm">
+        <div className="mx-auto max-w-[280px] bg-white px-5 py-5 font-mono text-caption leading-relaxed text-ink-soft shadow-sm">
           <div className="text-center">
             {draft.logo_data_url ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -378,7 +378,7 @@ function ReceiptPreview({ draft }: { draft: Record<string, string> }) {
                 {(draft.restaurant_name || "TK").slice(0, 2).toUpperCase()}
               </div>
             )}
-            <p className="font-sans text-[14px] font-black text-ink">{draft.restaurant_name || "Restaurant name"}</p>
+            <p className="font-sans text-base font-black text-ink">{draft.restaurant_name || "Restaurant name"}</p>
             {draft.legal_tax_entity && <p className="mt-0.5">{draft.legal_tax_entity}</p>}
             <p className="mt-1 whitespace-pre-line">{draft.address || "Restaurant address"}</p>
             <p>{draft.phone || "Phone number"}</p>
@@ -391,9 +391,9 @@ function ReceiptPreview({ draft }: { draft: Record<string, string> }) {
           <div className="flex justify-between"><span>Subtotal</span><span>{symbol} 480.00</span></div>
           <div className="flex justify-between"><span>Service ({draft.service_charge_rate || 0}%)</span><span>{symbol} {(480 * Number(draft.service_charge_rate || 0) / 100).toFixed(2)}</span></div>
           <div className="flex justify-between"><span>VAT ({draft.vat_rate || 0}%)</span><span>{symbol} {(480 * Number(draft.vat_rate || 0) / 100).toFixed(2)}</span></div>
-          <div className="mt-2 flex justify-between border-t border-ink pt-2 text-[12px] font-black text-ink"><span>TOTAL</span><span>{symbol} {(480 * (1 + Number(draft.service_charge_rate || 0) / 100 + Number(draft.vat_rate || 0) / 100)).toFixed(2)}</span></div>
+          <div className="mt-2 flex justify-between border-t border-ink pt-2 text-xs font-black text-ink"><span>TOTAL</span><span>{symbol} {(480 * (1 + Number(draft.service_charge_rate || 0) / 100 + Number(draft.vat_rate || 0) / 100)).toFixed(2)}</span></div>
           <p className="mt-4 text-center">{draft.receipt_footer || "Thank you!"}</p>
-          {draft.website && <p className="mt-1 break-all text-center text-[8px]">{draft.website}</p>}
+          {draft.website && <p className="mt-1 break-all text-center text-caption">{draft.website}</p>}
         </div>
       </div>
     </aside>

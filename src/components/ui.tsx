@@ -7,7 +7,8 @@
  * because the preview runs in a sandboxed iframe with no network access — no CDN
  * fonts, no icon package, no chart library can load.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { formatMoney, formatMoneyShort, formatQuantity } from "@/domain/money";
 
 // ----------------------------------------------------------------------- tone
@@ -76,12 +77,12 @@ export function Card({
       style={accent ? { borderLeft: `3px solid ${accent}` } : undefined}
     >
       {hasHead && (
-        <div className="mb-3 flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-2">
-            {icon && <Icon name={icon} className="mt-0.5 size-4 shrink-0 text-ink-faint" />}
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-3">
+            {icon && <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600"><Icon name={icon} className="size-[18px]" /></span>}
             <div className="min-w-0">
-              <h2 className="truncate text-[15px] font-bold text-ink">{title}</h2>
-              {subtitle && <p className="mt-0.5 text-xs text-ink-faint">{subtitle}</p>}
+              <h2 className="text-lg font-semibold tracking-tight text-ink">{title}</h2>
+              {subtitle && <p className="mt-1 text-xs leading-relaxed text-ink-faint">{subtitle}</p>}
             </div>
           </div>
           {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
@@ -102,9 +103,9 @@ export function CardHead({
   right?: ReactNode;
 }) {
   return (
-    <div className="mb-3 flex items-start justify-between gap-3">
+    <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <h2 className="truncate text-[15px] font-bold text-ink">{title}</h2>
+        <h2 className="text-lg font-semibold tracking-tight text-ink">{title}</h2>
         {subtitle && <p className="mt-0.5 text-xs text-ink-faint">{subtitle}</p>}
       </div>
       {right && <div className="flex shrink-0 items-center gap-2">{right}</div>}
@@ -115,7 +116,7 @@ export function CardHead({
 export function SectionTitle({ children, right }: { children: ReactNode; right?: ReactNode }) {
   return (
     <div className="mb-2 flex items-center justify-between gap-3">
-      <h3 className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">{children}</h3>
+      <h3 className="text-xs font-bold uppercase tracking-[0.08em] text-ink-faint">{children}</h3>
       {right}
     </div>
   );
@@ -151,7 +152,7 @@ export function Stat({
   return (
     <div className="card card-pad relative overflow-hidden">
       <span className="absolute inset-y-0 left-0 w-1" style={{ background: accent.fg, opacity: 0.75 }} />
-      <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
+      <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
       <p className="tnum mt-1.5 text-2xl font-extrabold leading-none text-ink">{display}</p>
       <div className="mt-1.5 flex items-center gap-2">
         {sub && <span className="truncate text-xs text-ink-soft">{sub}</span>}
@@ -170,6 +171,7 @@ export function Stat({
 
 // --------------------------------------------------------------------- button
 export function Button({
+  "aria-label": ariaLabel,
   children,
   onClick,
   variant = "ghost",
@@ -179,6 +181,7 @@ export function Button({
   size = "md",
   className = "",
 }: {
+  "aria-label"?: string;
   children: ReactNode;
   onClick?: () => void;
   variant?: "primary" | "ghost" | "danger" | "soft";
@@ -192,6 +195,7 @@ export function Button({
   return (
     <button
       type={type}
+      aria-label={ariaLabel}
       title={title}
       disabled={disabled}
       onClick={onClick}
@@ -218,7 +222,7 @@ export function Field({
     <label className={`block ${className}`}>
       {label && <span className="label">{label}</span>}
       {children}
-      {hint && <span className="mt-1 block text-[11px] text-ink-faint">{hint}</span>}
+      {hint && <span className="mt-1 block text-xs text-ink-faint">{hint}</span>}
     </label>
   );
 }
@@ -341,6 +345,8 @@ export function Modal({
   children,
   footer,
   width = "max-w-lg",
+  bodyClassName = "",
+  placementClassName = "",
 }: {
   open: boolean;
   onClose: () => void;
@@ -349,7 +355,10 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   width?: string;
+  bodyClassName?: string;
+  placementClassName?: string;
 }) {
+  const titleId = useId();
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
@@ -360,32 +369,37 @@ export function Modal({
   }, [open, onClose]);
 
   if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-4">
+  const content = (
+    <div className={`fixed inset-0 z-[80] flex items-end justify-center bg-ink/40 p-3 backdrop-blur-[2px] sm:items-center sm:p-4 ${placementClassName}`}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
       <div
-        className={`card max-h-[92vh] w-full ${width} flex flex-col overflow-hidden`}
+        className={`card max-h-[calc(100dvh-1.5rem)] min-w-0 w-full ${width} flex flex-col overflow-hidden sm:max-h-[calc(100dvh-2rem)]`}
         role="dialog"
         aria-modal="true"
+        aria-labelledby={titleId}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-rule px-4 py-3">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-rule px-5 py-4">
           <div className="min-w-0">
-            <h2 className="truncate text-base font-bold text-ink">{title}</h2>
+            <h2 id={titleId} className="break-words text-xl font-semibold tracking-tight text-ink">{title}</h2>
             {subtitle && <p className="mt-0.5 text-xs text-ink-faint">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="shrink-0 rounded-lg p-1.5 text-ink-faint hover:bg-paper-sunken hover:text-ink"
+            className="flex size-11 shrink-0 items-center justify-center rounded-xl text-ink-soft hover:bg-paper-sunken hover:text-ink"
           >
             <Icon name="close" className="size-5" />
           </button>
         </div>
-        <div className="scroll-y flex-1 px-4 py-3">{children}</div>
-        {footer && <div className="flex items-center justify-end gap-2 border-t border-rule px-4 py-3">{footer}</div>}
+        <div className={`scroll-y min-h-0 min-w-0 flex-1 px-5 py-5 ${bodyClassName}`}>{children}</div>
+        {footer && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-rule px-5 py-4">{footer}</div>}
       </div>
     </div>
   );
+  // A filtered/sticky ancestor establishes a containing block for fixed children.
+  // Portalling keeps the overlay measured against the viewport on every page.
+  return typeof document === "undefined" ? content : createPortal(content, document.body);
 }
 
 // ---------------------------------------------------------------------- toast
@@ -542,7 +556,7 @@ export function LineChart({
           </g>
         )}
       </svg>
-      <div className="mt-1 flex justify-between text-[10px] font-semibold text-ink-faint">
+      <div className="mt-1 flex justify-between text-caption font-semibold text-ink-faint">
         {points.map((point, index) => (
           <span key={point.label} className={index % Math.ceil(points.length / 8) === 0 ? "" : "opacity-0 sm:opacity-100"}>
             {point.label}
@@ -596,10 +610,10 @@ export function BarList({
       {rows.map((row) => (
         <div key={row.label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
           <div className="flex items-baseline gap-2 truncate">
-            <span className="truncate text-[13px] font-semibold text-ink">{row.label}</span>
-            {row.meta && <span className="tnum shrink-0 text-[11px] text-ink-faint">{row.meta}</span>}
+            <span className="truncate text-sm font-semibold text-ink">{row.label}</span>
+            {row.meta && <span className="tnum shrink-0 text-xs text-ink-faint">{row.meta}</span>}
           </div>
-          <span className="tnum text-[13px] font-bold text-ink">{format(row.value)}</span>
+          <span className="tnum text-sm font-bold text-ink">{format(row.value)}</span>
           <div className="col-span-2 h-2 overflow-hidden rounded-full bg-paper-sunken">
             <div
               className="h-full rounded-full transition-all"
@@ -645,7 +659,7 @@ export function ColumnChart({
           />
         ))}
       </div>
-      <div className="mt-1 flex justify-between text-[10px] font-semibold text-ink-faint">
+      <div className="mt-1 flex justify-between text-caption font-semibold text-ink-faint">
         <span>{points[0]?.label}</span>
         {hover !== null && (
           <span className="tnum font-bold text-ink">

@@ -1,4 +1,5 @@
 "use client";
+import { PageLoadError } from "@/components/PageLoadError";
 
 /**
  * Screen 15 — Waste Log & Reconciliation.
@@ -15,6 +16,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorMessage, qs } from "@/lib/api";
 import { usePoll } from "@/lib/store";
+import { WasteForm } from "@/components/WasteAndCount";
+import type { WasteSectionData } from "@/types/waste";
 import { BarList, Button, Card, Chip, Donut, Empty, Field, Icon, Modal, TextInput, toast } from "@/components/ui";
 import { formatMoney, formatMoneyShort, formatQuantity } from "@/domain/money";
 import { formatClock, formatDay, shiftDate, today } from "@/domain/time";
@@ -75,10 +78,12 @@ export default function WastePage() {
   const from = shiftDate(today(), -(range.days - 1));
   const to = today();
 
-  const { data, reload } = usePoll<WasteResponse>(`waste?${qs({ from, to, reason, limit: 500 })}`, {
+  const { data, error, reload } = usePoll<WasteResponse>(`waste${qs({ from, to, reason, limit: 500 })}`, {
     interval: 30000,
     enabled: tab === "waste",
   });
+
+  if (error) return <PageLoadError error={error} onRetry={reload} />;
 
   if (!data && tab === "waste") {
     return (
@@ -93,7 +98,7 @@ export default function WastePage() {
       <div className="flex flex-wrap items-center gap-3">
         <div>
           <h1 className="text-[19px] font-extrabold text-ink">Waste &amp; Reconciliation</h1>
-          <p className="text-[12px] text-ink-faint">
+          <p className="text-xs text-ink-faint">
             Every entry is valued at the item's own unit cost, so the total is real money lost, not a count of incidents.
           </p>
         </div>
@@ -130,7 +135,7 @@ export default function WastePage() {
               key={entry.id}
               type="button"
               onClick={() => setRangeId(entry.id)}
-              className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
+              className={`rounded-full px-2.5 py-1 text-xs font-bold transition-colors ${
                 rangeId === entry.id ? "bg-ink text-white" : "bg-paper-sunken text-ink-soft hover:bg-rule"
               }`}
             >
@@ -171,30 +176,30 @@ function WasteLog({
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card accent="var(--color-late)">
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Value wasted</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Value wasted</p>
           <p className="tnum mt-1 text-2xl font-black text-late">{formatMoney(summary.totalValue)}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">
+          <p className="mt-0.5 text-xs text-ink-faint">
             {formatDay(from)} → {formatDay(to)}
           </p>
         </Card>
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Entries</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Entries</p>
           <p className="tnum mt-1 text-2xl font-black text-ink">{summary.entries}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">
+          <p className="mt-0.5 text-xs text-ink-faint">
             {summary.entries ? formatMoney(Math.round(summary.totalValue / summary.entries)) : "Rs 0"} average per entry
           </p>
         </Card>
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Worst reason</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Worst reason</p>
           <p className="mt-1 truncate text-2xl font-black capitalize text-ink">{summary.byReason[0]?.reason ?? "—"}</p>
-          <p className="tnum mt-0.5 text-[11px] text-ink-faint">
+          <p className="tnum mt-0.5 text-xs text-ink-faint">
             {summary.byReason[0] ? `${formatMoney(summary.byReason[0].value)} across ${summary.byReason[0].count}` : "Nothing logged"}
           </p>
         </Card>
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Worst item</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Worst item</p>
           <p className="mt-1 truncate text-2xl font-black text-ink">{summary.topItems[0]?.key ?? "—"}</p>
-          <p className="tnum mt-0.5 text-[11px] text-ink-faint">
+          <p className="tnum mt-0.5 text-xs text-ink-faint">
             {summary.topItems[0] ? formatMoney(summary.topItems[0].value) : "Nothing logged"}
           </p>
         </Card>
@@ -203,12 +208,12 @@ function WasteLog({
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <Card pad={false}>
           <div className="flex flex-wrap items-center gap-2 border-b border-rule px-3 py-2.5">
-            <span className="text-[13px] font-bold text-ink">Entries</span>
+            <span className="text-sm font-bold text-ink">Entries</span>
             <div className="flex flex-wrap gap-1">
               <button
                 type="button"
                 onClick={() => onReason("all")}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                className={`rounded-full px-2.5 py-1 text-xs font-bold transition-colors ${
                   reason === "all" ? "bg-ink text-white" : "bg-paper-sunken text-ink-soft hover:bg-rule"
                 }`}
               >
@@ -219,7 +224,7 @@ function WasteLog({
                   key={entry}
                   type="button"
                   onClick={() => onReason(entry)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold capitalize transition-colors ${
+                  className={`rounded-full px-2.5 py-1 text-xs font-bold capitalize transition-colors ${
                     reason === entry ? "bg-ink text-white" : "bg-paper-sunken text-ink-soft hover:bg-rule"
                   }`}
                 >
@@ -227,7 +232,7 @@ function WasteLog({
                 </button>
               ))}
             </div>
-            <span className="tnum ml-auto text-[12px] font-semibold text-ink-faint">{entries.length} shown</span>
+            <span className="tnum ml-auto text-xs font-semibold text-ink-faint">{entries.length} shown</span>
           </div>
 
           {entries.length === 0 ? (
@@ -252,26 +257,26 @@ function WasteLog({
                 <tbody>
                   {entries.map((entry) => (
                     <tr key={entry.id}>
-                      <td className="tnum whitespace-nowrap text-[11px] text-ink-faint">
+                      <td className="tnum whitespace-nowrap text-xs text-ink-faint">
                         {formatDay(entry.businessDate ?? entry.createdAt)} {formatClock(entry.createdAt)}
                       </td>
                       <td>
                         <span className="block font-semibold text-ink">{entry.itemName}</span>
-                        {entry.notes && <span className="block truncate text-[11px] italic text-ink-faint">“{entry.notes}”</span>}
+                        {entry.notes && <span className="block truncate text-xs italic text-ink-faint">“{entry.notes}”</span>}
                       </td>
                       <td>
                         <span
-                          className="inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold capitalize text-white"
+                          className="inline-flex rounded-full px-2 py-0.5 text-xs font-bold capitalize text-white"
                           style={{ background: REASON_TONE[entry.reason] ?? "var(--color-ink-faint)" }}
                         >
                           {entry.reason}
                         </span>
                       </td>
                       <td className="tnum text-right font-bold">
-                        {formatQuantity(entry.quantity, 2)} <span className="text-[11px] font-normal text-ink-faint">{entry.unit}</span>
+                        {formatQuantity(entry.quantity, 2)} <span className="text-xs font-normal text-ink-faint">{entry.unit}</span>
                       </td>
                       <td className="tnum text-right font-bold text-late">{formatMoney(entry.value)}</td>
-                      <td className="truncate text-[12px] text-ink-soft">{entry.loggedBy || "system"}</td>
+                      <td className="truncate text-xs text-ink-soft">{entry.loggedBy || "system"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -298,7 +303,7 @@ function WasteLog({
                 />
                 <ul className="w-full space-y-1">
                   {summary.byReason.map((entry) => (
-                    <li key={entry.reason} className="flex items-center gap-2 text-[12px]">
+                    <li key={entry.reason} className="flex items-center gap-2 text-xs">
                       <span className="size-2.5 rounded-full" style={{ background: REASON_TONE[entry.reason] ?? "var(--color-ink-faint)" }} />
                       <span className="flex-1 capitalize font-semibold text-ink-soft">{entry.reason}</span>
                       <span className="tnum text-ink-faint">{entry.count}</span>
@@ -335,7 +340,7 @@ function CountsPanel({ onCounted }: { onCounted: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
 
   const query = qs({ limit: 200, sheet: 16, ...(applied === "all" ? {} : { applied: applied === "applied" }) });
-  const { data, reload } = usePoll<CountsResponse>(`counts?${query}`, { interval: 30000 });
+  const { data, error, reload } = usePoll<CountsResponse>(`counts${query}`, { interval: 30000 });
 
   const counts = data?.counts ?? [];
   const sheet = data?.sheet ?? [];
@@ -369,7 +374,7 @@ function CountsPanel({ onCounted }: { onCounted: () => void }) {
   if (!data) {
     return (
       <div className="p-6">
-        <Empty title="Loading counts…" icon="inventory" />
+        {error ? <PageLoadError error={error} onRetry={reload} /> : <Empty title="Loading counts…" icon="inventory" />}
       </div>
     );
   }
@@ -378,26 +383,26 @@ function CountsPanel({ onCounted }: { onCounted: () => void }) {
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Counts recorded</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Counts recorded</p>
           <p className="tnum mt-1 text-2xl font-black text-ink">{counts.length}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">{pending.length} awaiting a decision</p>
+          <p className="mt-0.5 text-xs text-ink-faint">{pending.length} awaiting a decision</p>
         </Card>
         <Card accent="var(--color-warn)">
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Unapplied variance</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Unapplied variance</p>
           <p className="tnum mt-1 text-2xl font-black text-warn">{formatMoney(pendingValue)}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">Absolute value still on the books</p>
+          <p className="mt-0.5 text-xs text-ink-faint">Absolute value still on the books</p>
         </Card>
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Net variance</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Net variance</p>
           <p className="tnum mt-1 text-2xl font-black text-ink">
             {formatMoney(counts.reduce((total, entry) => total + entry.varianceValue, 0))}
           </p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">Negative means stock went missing</p>
+          <p className="mt-0.5 text-xs text-ink-faint">Negative means stock went missing</p>
         </Card>
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Applied</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Applied</p>
           <p className="tnum mt-1 text-2xl font-black text-ok">{counts.filter((entry) => entry.applied).length}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">Posted to stock with an audit entry</p>
+          <p className="mt-0.5 text-xs text-ink-faint">Posted to stock with an audit entry</p>
         </Card>
       </div>
 
@@ -414,7 +419,7 @@ function CountsPanel({ onCounted }: { onCounted: () => void }) {
                   key={entry}
                   type="button"
                   onClick={() => setApplied(entry)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold capitalize transition-colors ${
+                  className={`rounded-full px-2.5 py-1 text-xs font-bold capitalize transition-colors ${
                     applied === entry ? "bg-ink text-white" : "bg-paper-sunken text-ink-soft hover:bg-rule"
                   }`}
                 >
@@ -445,14 +450,14 @@ function CountsPanel({ onCounted }: { onCounted: () => void }) {
                   {counts.map((entry) => (
                     <tr key={entry.id} style={{ opacity: entry.applied ? 0.7 : 1 }}>
                       <td className="font-semibold text-ink">{entry.itemName}</td>
-                      <td className="tnum whitespace-nowrap text-[11px] text-ink-faint">
+                      <td className="tnum whitespace-nowrap text-xs text-ink-faint">
                         {formatDay(entry.businessDate ?? entry.createdAt)} {formatClock(entry.createdAt)}
                       </td>
                       <td className="tnum text-right">
-                        {formatQuantity(entry.expected, 2)} <span className="text-[11px] text-ink-faint">{entry.unit}</span>
+                        {formatQuantity(entry.expected, 2)} <span className="text-xs text-ink-faint">{entry.unit}</span>
                       </td>
                       <td className="tnum text-right font-bold">
-                        {formatQuantity(entry.counted, 2)} <span className="text-[11px] font-normal text-ink-faint">{entry.unit}</span>
+                        {formatQuantity(entry.counted, 2)} <span className="text-xs font-normal text-ink-faint">{entry.unit}</span>
                       </td>
                       <td
                         className="tnum text-right font-black"
@@ -468,7 +473,7 @@ function CountsPanel({ onCounted }: { onCounted: () => void }) {
                         {entry.varianceValue > 0 ? "+" : entry.varianceValue < 0 ? "−" : ""}
                         {formatMoney(Math.abs(entry.varianceValue))}
                       </td>
-                      <td className="truncate text-[12px] text-ink-soft">{entry.countedBy || "system"}</td>
+                      <td className="truncate text-xs text-ink-soft">{entry.countedBy || "system"}</td>
                       <td className="text-right">
                         {entry.applied ? (
                           <Chip tone="ok">Applied</Chip>
@@ -499,10 +504,10 @@ function CountsPanel({ onCounted }: { onCounted: () => void }) {
               {sheet.map((item) => (
                 <li key={item.id} className="rounded-lg border border-rule bg-paper px-2.5 py-1.5">
                   <p className="flex items-baseline justify-between gap-2">
-                    <span className="truncate text-[13px] font-bold text-ink">{item.name}</span>
-                    <span className="tnum shrink-0 text-[11px] text-ink-faint">{formatMoney(item.value)}</span>
+                    <span className="truncate text-sm font-bold text-ink">{item.name}</span>
+                    <span className="tnum shrink-0 text-xs text-ink-faint">{formatMoney(item.value)}</span>
                   </p>
-                  <p className="tnum flex items-center justify-between gap-2 text-[11px]">
+                  <p className="tnum flex items-center justify-between gap-2 text-xs">
                     <span className="text-ink-soft">
                       {formatQuantity(item.currentStock, 2)} {item.unit} on the books
                     </span>
@@ -523,7 +528,7 @@ function CountsPanel({ onCounted }: { onCounted: () => void }) {
 /** Theoretical versus physical for a single day, with the ledger that explains the gap. */
 function ReconcilePanel() {
   const [date, setDate] = useState(today());
-  const { data } = usePoll<ReconciliationResponse>(`reconciliation?${qs({ date })}`, { interval: 30000 });
+  const { data, error, reload } = usePoll<ReconciliationResponse>(`reconciliation${qs({ date })}`, { interval: 30000 });
 
   const countsByItem = useMemo(() => {
     const map = new Map<string, CountRecord>();
@@ -558,7 +563,7 @@ function ReconcilePanel() {
   if (!data) {
     return (
       <div className="p-6">
-        <Empty title="Loading reconciliation…" icon="report" />
+        {error ? <PageLoadError error={error} onRetry={reload} /> : <Empty title="Loading reconciliation…" icon="report" />}
       </div>
     );
   }
@@ -568,13 +573,13 @@ function ReconcilePanel() {
       <Card>
         <div className="flex flex-wrap items-center gap-3">
           <div>
-            <h2 className="text-[15px] font-bold text-ink">Reconcile a single day</h2>
-            <p className="text-[12px] text-ink-faint">
+            <h2 className="text-lg font-bold text-ink">Reconcile a single day</h2>
+            <p className="text-xs text-ink-faint">
               Opening stock is back-computed from the ledger, so the theoretical position is always explained by real
               movements rather than assumed.
             </p>
           </div>
-          <label className="ml-auto flex items-center gap-2 text-[12px] font-semibold text-ink-soft">
+          <label className="ml-auto flex items-center gap-2 text-xs font-semibold text-ink-soft">
             Date
             <input className="field !w-auto tnum" type="date" value={date} max={today()} onChange={(event) => setDate(event.target.value)} />
           </label>
@@ -583,23 +588,23 @@ function ReconcilePanel() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Items tracked</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Items tracked</p>
           <p className="tnum mt-1 text-2xl font-black text-ink">{rows.length}</p>
         </Card>
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Counted</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Counted</p>
           <p className="tnum mt-1 text-2xl font-black text-ink">{rows.filter((row) => row.count).length}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">Physical counts on record</p>
+          <p className="mt-0.5 text-xs text-ink-faint">Physical counts on record</p>
         </Card>
         <Card accent="var(--color-late)">
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Variances</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Variances</p>
           <p className="tnum mt-1 text-2xl font-black text-late">{unexplained.length}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">Book stock does not match the shelf</p>
+          <p className="mt-0.5 text-xs text-ink-faint">Book stock does not match the shelf</p>
         </Card>
         <Card accent="var(--color-warn)">
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Waste logged</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Waste logged</p>
           <p className="tnum mt-1 text-2xl font-black text-warn">{formatMoney(data.waste.reduce((total, entry) => total + entry.value, 0))}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">{data.waste.length} entries on this date</p>
+          <p className="mt-0.5 text-xs text-ink-faint">{data.waste.length} entries on this date</p>
         </Card>
       </div>
 
@@ -695,9 +700,9 @@ function ReconcilePanel() {
               <tbody>
                 {data.ledger.map((entry) => (
                   <tr key={entry.id}>
-                    <td className="tnum whitespace-nowrap text-[11px] text-ink-faint">{formatClock(entry.createdAt)}</td>
+                    <td className="tnum whitespace-nowrap text-xs text-ink-faint">{formatClock(entry.createdAt)}</td>
                     <td className="font-semibold text-ink">{entry.itemName}</td>
-                    <td className="text-[12px] text-ink-soft">{entry.reason}</td>
+                    <td className="text-xs text-ink-soft">{entry.reason}</td>
                     <td
                       className="tnum text-right font-bold"
                       style={{ color: entry.delta < 0 ? "var(--color-late)" : "var(--color-ok)" }}
@@ -705,7 +710,7 @@ function ReconcilePanel() {
                       {entry.delta > 0 ? "+" : ""}
                       {formatQuantity(entry.delta, 2)} {entry.unit}
                     </td>
-                    <td className="truncate text-[11px] text-ink-faint">{entry.actor || "system"}</td>
+                    <td className="truncate text-xs text-ink-faint">{entry.actor || "system"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -718,109 +723,11 @@ function ReconcilePanel() {
 }
 
 function LogWasteModal({ onClose, onLogged }: { onClose: () => void; onLogged: () => void }) {
-  const [items, setItems] = useState<InventoryItem[]>([]);
-  const [itemId, setItemId] = useState("");
-  const [quantity, setQuantity] = useState("");
-  const [reason, setReason] = useState("spoiled");
-  const [notes, setNotes] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    void api
-      .get<{ items: InventoryItem[] }>("inventory")
-      .then((response) => {
-        if (live) setItems(response.items);
-      })
-      .catch((error) => {
-        if (live) toast(errorMessage(error), "late");
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  const item = items.find((entry) => entry.id === itemId);
-  const qty = Number(quantity) || 0;
-  const value = item ? Math.round(qty * item.unitCost) : 0;
-  const exceeds = item ? qty > item.currentStock : false;
-
+  const { data, error, reload } = usePoll<WasteSectionData>("inventory/waste", { interval: 5000 });
   return (
-    <Modal
-      open
-      onClose={onClose}
-      title="Log waste"
-      subtitle="Waste comes straight off stock, so what you record here is what disappears from the shelf."
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            disabled={busy || !item || qty <= 0 || exceeds}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await api.post("waste", { inventoryItemId: itemId, quantity: qty, reason, notes: notes.trim() });
-                toast(`Logged ${formatQuantity(qty, 2)} ${item?.unit} of ${item?.name} as ${reason}`, "ok");
-                onLogged();
-              } catch (error) {
-                toast(errorMessage(error), "late");
-                setBusy(false);
-              }
-            }}
-          >
-            Log {value ? formatMoney(value) : "waste"}
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <Field label="Item">
-          <select className="field" value={itemId} onChange={(event) => setItemId(event.target.value)} autoFocus>
-            <option value="">Choose an inventory item…</option>
-            {items.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name} — {formatQuantity(entry.currentStock, 2)} {entry.unit} on hand
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Field label={item ? `Quantity (${item.unit})` : "Quantity"}>
-            <TextInput value={quantity} onChange={setQuantity} type="number" step="0.01" min="0" className="tnum" placeholder="0" />
-          </Field>
-          <Field label="Reason">
-            <select className="field" value={reason} onChange={(event) => setReason(event.target.value)}>
-              {["spoiled", "dropped", "expired", "overcook", "theft", "other"].map((entry) => (
-                <option key={entry} value={entry}>
-                  {entry}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-
-        <Field label="Notes" hint="Optional, but useful when the variance is questioned later.">
-          <TextInput value={notes} onChange={setNotes} placeholder="Freezer failed overnight…" />
-        </Field>
-
-        {item && qty > 0 && (
-          <div
-            className="rounded-lg px-3 py-2 text-[12px] font-semibold"
-            style={{
-              background: exceeds ? "var(--color-late-soft)" : "var(--color-warn-soft)",
-              color: exceeds ? "#96271a" : "#8a5d10",
-            }}
-          >
-            {exceeds
-              ? `Only ${formatQuantity(item.currentStock, 2)} ${item.unit} on hand — you cannot waste more than you hold.`
-              : `This removes ${formatQuantity(qty, 2)} ${item.unit} worth ${formatMoney(value)}, leaving ${formatQuantity(item.currentStock - qty, 2)} ${item.unit}.`}
-          </div>
-        )}
-      </div>
+    <Modal open onClose={onClose} title="Waste & Count">
+      {error && <p role="alert" className="mb-3 text-sm text-late">{error}</p>}
+      {data ? <WasteForm items={data.items} onSaved={() => onLogged()} onStale={() => void reload()} /> : <p>Loading available stock…</p>}
     </Modal>
   );
 }
@@ -866,7 +773,7 @@ function CountModal({ onClose, onRecorded }: { onClose: () => void; onRecorded: 
           </Button>
           <Button
             variant="primary"
-            disabled={busy || !item || counted.trim() === ""}
+            disabled={busy || !item || counted.trim() === "" || !Number.isSafeInteger(value) || value < 0}
             onClick={async () => {
               setBusy(true);
               try {
@@ -900,7 +807,7 @@ function CountModal({ onClose, onRecorded }: { onClose: () => void; onRecorded: 
                     setItemId(entry.id);
                     setCounted("");
                   }}
-                  className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                  className={`rounded-full border px-2.5 py-1 text-xs font-bold transition-colors ${
                     itemId === entry.id ? "border-brand-500 bg-brand-50 text-brand-700" : "border-rule bg-paper text-ink-soft hover:border-brand-300"
                   }`}
                   title={entry.reason}
@@ -924,12 +831,12 @@ function CountModal({ onClose, onRecorded }: { onClose: () => void; onRecorded: 
         </Field>
 
         <Field label={item ? `What did you actually count? (${item.unit})` : "Counted quantity"}>
-          <TextInput value={counted} onChange={setCounted} type="number" step="0.01" min="0" className="tnum" placeholder="0" />
+          <TextInput value={counted} onChange={setCounted} type="number" step="1" min="0" className="tnum" placeholder="0" />
         </Field>
 
         {item && counted.trim() !== "" && (
           <div
-            className="rounded-lg px-3 py-2 text-[12px] font-semibold"
+            className="rounded-lg px-3 py-2 text-xs font-semibold"
             style={{
               background: Math.abs(variance) < 0.001 ? "var(--color-ok-soft)" : variance < 0 ? "var(--color-late-soft)" : "var(--color-warn-soft)",
               color: Math.abs(variance) < 0.001 ? "#1f6b43" : variance < 0 ? "#96271a" : "#8a5d10",
@@ -952,12 +859,12 @@ function Tab({ active, onClick, count, children }: { active: boolean; onClick: (
     <button
       type="button"
       onClick={onClick}
-      className={`-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-[13px] font-bold transition-colors ${
+      className={`-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-bold transition-colors ${
         active ? "border-brand-500 text-brand-700" : "border-transparent text-ink-faint hover:text-ink-soft"
       }`}
     >
       {children}
-      {count !== undefined && <span className="tnum rounded-full bg-paper-sunken px-1.5 text-[11px]">{count}</span>}
+      {count !== undefined && <span className="tnum rounded-full bg-paper-sunken px-1.5 text-xs">{count}</span>}
     </button>
   );
 }

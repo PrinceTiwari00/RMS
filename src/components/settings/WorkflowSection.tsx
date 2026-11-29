@@ -73,11 +73,11 @@ export function WorkflowSection({ draft, onChange, onChangeMany, canEdit }: Sett
                 <span className={`flex size-10 items-center justify-center rounded-xl ${active ? "bg-brand-500 text-white" : "bg-paper-sunken text-ink-soft"}`}>
                   <Icon name={style.icon} className="size-5" />
                 </span>
-                <span className="mt-3 block text-[10px] font-bold uppercase tracking-[0.09em] text-ink-faint">{style.eyebrow}</span>
-                <span className="mt-0.5 block text-[15px] font-extrabold text-ink">{style.name}</span>
-                <span className="mt-1.5 block min-h-12 text-[11px] leading-relaxed text-ink-soft">{style.description}</span>
+                <span className="mt-3 block text-caption font-bold uppercase tracking-[0.09em] text-ink-faint">{style.eyebrow}</span>
+                <span className="mt-0.5 block text-lg font-extrabold text-ink">{style.name}</span>
+                <span className="mt-1.5 block min-h-12 text-xs leading-relaxed text-ink-soft">{style.description}</span>
                 <span className="mt-3 flex flex-wrap gap-1.5">
-                  {style.features.map((feature) => <span key={feature} className="rounded-full border border-rule bg-white/70 px-2 py-0.5 text-[9px] font-bold text-ink-soft">{feature}</span>)}
+                  {style.features.map((feature) => <span key={feature} className="rounded-full border border-rule bg-white/70 px-2 py-0.5 text-caption font-bold text-ink-soft">{feature}</span>)}
                 </span>
               </button>
             );
@@ -155,8 +155,8 @@ export function WorkflowSection({ draft, onChange, onChangeMany, canEdit }: Sett
                   <Icon name={icon as "pos"} className="size-4" />
                 </span>
                 <div>
-                  <p className="text-[12px] font-extrabold text-ink">{index + 1}. {title}</p>
-                  <p className="mt-0.5 text-[11px] text-ink-faint">{detail}</p>
+                  <p className="text-xs font-extrabold text-ink">{index + 1}. {title}</p>
+                  <p className="mt-0.5 text-xs text-ink-faint">{detail}</p>
                 </div>
               </div>
             ))}
@@ -193,7 +193,7 @@ export function WorkflowSection({ draft, onChange, onChangeMany, canEdit }: Sett
             <p className="label">Preset discount reasons</p>
             <div className="flex flex-wrap gap-1.5">
               {reasons.map((entry) => (
-                <span key={entry} className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-paper-sunken px-2.5 py-1 text-[11px] font-bold text-ink-soft">
+                <span key={entry} className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-paper-sunken px-2.5 py-1 text-xs font-bold text-ink-soft">
                   {entry}
                   <button
                     type="button"

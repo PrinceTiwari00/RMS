@@ -1,4 +1,5 @@
 "use client";
+import { PageLoadError } from "@/components/PageLoadError";
 
 /**
  * Screen 4 — Table & Floor Plan View.
@@ -18,16 +19,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, errorMessage } from "@/lib/api";
 import { useLiveEvents, usePoll, useStore, useTicker } from "@/lib/store";
-import { Button, Card, Chip, Empty, Icon, Modal, TextInput, toast } from "@/components/ui";
+import { ServeWaterButton } from "@/components/ServeWaterButton";
+import { VisitApprovalQueue } from "@/components/VisitApprovalQueue";
+import { Button, Card, Chip, Empty, Icon, Modal, toast } from "@/components/ui";
 import { formatMoney } from "@/domain/money";
-import { ALLOWED_TRANSITIONS, TABLE_STATUS_LABEL, turnLabel, type TableStatus } from "@/domain/tables";
+import { TABLE_STATUS_LABEL, turnLabel, type TableStatus } from "@/domain/tables";
+import { hasFloorPlacement } from "@/domain/floor-layout";
 import type { OrderSnapshot, Section, ServiceRequestInfo, TableSnapshot } from "@/types";
 
 interface FloorResponse {
   sections: Section[];
   tables: TableSnapshot[];
   stats: { total: number; occupied: number; seats: number; guests: number; dirty: number; byStatus: Record<string, number> };
-  servers: { id: string; name: string; initials: string; color: string; roleTitle: string }[];
   serviceRequests?: ServiceRequestInfo[];
   pendingQrOrders?: OrderSnapshot[];
 }
@@ -45,10 +48,9 @@ export default function FloorPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  const { data, reload } = usePoll<FloorResponse>("floor", { interval: 3000 });
+  const { data, error, reload } = usePoll<FloorResponse>("floor", { interval: 3000 });
   const [sectionId, setSectionId] = useState("all");
   const [selected, setSelected] = useState<TableSnapshot | null>(null);
-  const [seating, setSeating] = useState<TableSnapshot | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   useLiveEvents(
@@ -75,22 +77,8 @@ export default function FloorPage() {
     () => (sectionId === "all" ? tables : tables.filter((table) => table.sectionId === sectionId)),
     [tables, sectionId],
   );
-  const placed = visible.filter((table) => table.w > 0 && table.h > 0);
-  const unplaced = visible.filter((table) => table.w <= 0 || table.h <= 0);
-
-  const setStatus = useCallback(
-    async (table: TableSnapshot, status: TableStatus) => {
-      try {
-        await api.post(`floor/tables/${table.id}/status`, { status });
-        toast(`${table.label} → ${TABLE_STATUS_LABEL[status]}`, "ok");
-        setSelected(null);
-        await reload();
-      } catch (error) {
-        toast(errorMessage(error), "late");
-      }
-    },
-    [reload],
-  );
+  const placed = visible.filter(hasFloorPlacement);
+  const unplaced = visible.filter(table => !hasFloorPlacement(table));
 
   const cleanTable = useCallback(
     async (table: TableSnapshot) => {
@@ -138,6 +126,8 @@ export default function FloorPage() {
     [reload],
   );
 
+  if (error) return <PageLoadError error={error} onRetry={reload} />;
+
   if (!data) {
     return (
       <div className="p-6">
@@ -150,7 +140,7 @@ export default function FloorPage() {
     <div className="flex h-[calc(100vh-49px)] min-h-[560px] flex-col">
       {/* ------------------------------------------------------------- header bar */}
       <div className="flex flex-wrap items-center gap-2 border-b border-rule bg-paper-raised px-4 py-2.5">
-        <h1 className="mr-2 text-[15px] font-extrabold text-ink">Floor Plan</h1>
+        <h1 className="mr-2 text-lg font-extrabold text-ink">Floor Plan</h1>
 
         <div className="flex flex-wrap items-center gap-1">
           <FilterChip active={sectionId === "all"} onClick={() => setSectionId("all")}>
@@ -165,7 +155,7 @@ export default function FloorPage() {
 
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {STATUS_LEGEND.map((status) => (
-            <span key={status} className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-soft">
+            <span key={status} className="flex items-center gap-1.5 text-xs font-semibold text-ink-soft">
               <span className="size-2.5 rounded-sm" style={{ background: `var(--table-${status})` }} />
               {TABLE_STATUS_LABEL[status]}
               <span className="tnum text-ink-faint">{stats?.byStatus[status] ?? 0}</span>
@@ -199,6 +189,7 @@ export default function FloorPage() {
         <MiniStat label="Billed" value={String(stats?.byStatus.billed ?? 0)} sub="Awaiting payment" />
       </div>
 
+      <div className="max-h-[40vh] shrink-0 overflow-y-auto px-4 pb-3"><VisitApprovalQueue /></div>
       {/* --------------------------------------------------- live alerts & qr queue */}
       {(serviceRequests.length > 0 || pendingQrOrders.length > 0) && (
         <div className="grid gap-2.5 px-4 pb-2.5 md:grid-cols-2">
@@ -218,7 +209,7 @@ export default function FloorPage() {
                       {req.tableLabel} · {req.requestType.replace("_", " ")}
                     </p>
                   </div>
-                  <p className="mt-0.5 text-[11px] font-semibold text-ink-soft">
+                  <p className="mt-0.5 text-xs font-semibold text-ink-soft">
                     Assigned: {req.assignedWaiterName} {req.guestName ? `· Requested by ${req.guestName}` : ""}
                   </p>
                 </div>
@@ -233,14 +224,14 @@ export default function FloorPage() {
                       Acknowledge
                     </Button>
                   )}
-                  <Button
+                  {req.requestType === "water" ? <ServeWaterButton request={req} onDone={() => void reload()} /> : <Button
                     variant="primary"
                     size="sm"
                     disabled={busyAction === req.id}
                     onClick={() => void handleRequest(req.id, "resolve")}
                   >
                     Resolve ✓
-                  </Button>
+                  </Button>}
                 </div>
               </div>
             );
@@ -258,7 +249,7 @@ export default function FloorPage() {
                     {ord.tableLabel} · #{ord.checkNumber ?? "—"}
                   </p>
                 </div>
-                <p className="mt-0.5 truncate text-[11px] font-semibold text-ink-soft">
+                <p className="mt-0.5 truncate text-xs font-semibold text-ink-soft">
                   {ord.activeItems.map((i) => `${i.quantity}× ${i.name}`).join(", ")} · {formatMoney(ord.total)}
                 </p>
               </div>
@@ -277,12 +268,13 @@ export default function FloorPage() {
 
       {/* ------------------------------------------------------------------- room */}
       <div className="scroll-y flex-1 px-4 pb-4">
+        <div className="overflow-x-auto rounded-2xl border border-rule bg-paper-raised">
         <div
-          className="relative w-full overflow-hidden rounded-2xl border border-rule"
+          className="relative w-full min-w-[960px] overflow-hidden"
           style={{
             aspectRatio: "100 / 62",
-            background:
-              "repeating-linear-gradient(45deg, var(--color-paper-sunken) 0 12px, var(--color-paper) 12px 24px)",
+            backgroundImage: "radial-gradient(var(--color-rule) 1px, transparent 1px)",
+            backgroundSize: "24px 24px",
           }}
         >
           {placed.map((table) => (
@@ -299,13 +291,14 @@ export default function FloorPage() {
             </div>
           )}
         </div>
+        </div>
 
         {unplaced.length > 0 && (
           <Card className="mt-3">
             <div className="mb-2 flex items-center gap-2">
               <Icon name="alert" className="size-4 text-warn" />
-              <p className="text-[13px] font-bold text-ink">Not placed on the canvas ({unplaced.length})</p>
-              <span className="text-[11px] text-ink-faint">These tables have no position yet — place them in the builder.</span>
+              <p className="text-sm font-bold text-ink">Not placed on the canvas ({unplaced.length})</p>
+              <span className="text-xs text-ink-faint">These tables have no position yet — place them in the builder.</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {unplaced.map((table) => (
@@ -328,10 +321,10 @@ export default function FloorPage() {
         width="max-w-md"
         footer={
           selected?.orderId ? (
-            <Button variant="primary" onClick={() => router.push(`/checkout/${selected.orderId}`)}>
-              <Icon name="cash" className="size-4" />
-              Open payment
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {allowed("pos.open") && <Button variant="primary" onClick={() => router.push(`/pos?order=${encodeURIComponent(selected.orderId!)}`)}><Icon name="pos" className="size-4" />Open ticket</Button>}
+              {allowed("pos.checkout") && <Button variant="ghost" onClick={() => router.push(`/checkout/${selected.orderId}`)}><Icon name="cash" className="size-4" />Take payment</Button>}
+            </div>
           ) : undefined
         }
       >
@@ -352,7 +345,7 @@ export default function FloorPage() {
 
             {selected.oldestItemMinutes > 0 && (
               <div
-                className="flex items-center gap-2 rounded-lg px-3 py-2 text-[12px] font-semibold"
+                className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold"
                 style={{
                   background: selected.oldestItemMinutes > 15 ? "var(--color-late-soft)" : "var(--color-warn-soft)",
                   color: selected.oldestItemMinutes > 15 ? "#96271a" : "#8a5d10",
@@ -364,38 +357,12 @@ export default function FloorPage() {
             )}
 
             {selected.checkNumber && (
-              <p className="text-[12px] text-ink-faint">
+              <p className="text-xs text-ink-faint">
                 Ticket #{selected.checkNumber} · {selected.orderStatus}
               </p>
             )}
 
-            <div>
-              <p className="label">Change status</p>
-              <div className="flex flex-wrap gap-1.5">
-                {(ALLOWED_TRANSITIONS[selected.status] ?? []).map((next) => (
-                  <Button key={next} variant="soft" onClick={() => void setStatus(selected, next)}>
-                    → {TABLE_STATUS_LABEL[next]}
-                  </Button>
-                ))}
-                {(ALLOWED_TRANSITIONS[selected.status] ?? []).length === 0 && (
-                  <p className="text-[12px] text-ink-faint">No further transitions from this state.</p>
-                )}
-              </div>
-            </div>
-
             <div className="flex flex-wrap gap-1.5 border-t border-rule pt-3">
-              {selected.status === "available" && allowed("host.seat") && (
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    setSeating(selected);
-                    setSelected(null);
-                  }}
-                >
-                  <Icon name="host" className="size-4" />
-                  Seat a party
-                </Button>
-              )}
               {selected.status === "dirty" && allowed("host.seat") && (
                 <Button variant="primary" onClick={() => void cleanTable(selected)}>
                   <Icon name="check" className="size-4" />
@@ -430,16 +397,7 @@ export default function FloorPage() {
         )}
       </Modal>
 
-      <SeatModal
-        table={seating}
-        servers={data.servers}
-        onClose={() => setSeating(null)}
-        onSeated={async (orderId) => {
-          setSeating(null);
-          await reload();
-          if (orderId) router.push(`/checkout/${orderId}`);
-        }}
-      />
+
     </div>
   );
 }
@@ -475,8 +433,8 @@ function TableToken({ table, onClick }: { table: TableSnapshot; onClick: () => v
         hasHelp ? "animate-pulse" : ""
       }`}
       style={{
-        left: `${table.x}%`,
-        top: `${table.y}%`,
+        left: `${Math.min(table.x, 100 - Math.max(table.w, 6))}%`,
+        top: `${Math.min(table.y, 100 - Math.max(table.h, 6))}%`,
         width: `${Math.max(table.w, 6)}%`,
         height: `${Math.max(table.h, 6)}%`,
         borderRadius: radius,
@@ -489,16 +447,16 @@ function TableToken({ table, onClick }: { table: TableSnapshot; onClick: () => v
           : "0 1px 3px rgb(18 24 28 / 0.14)",
       }}
     >
-      <span className="text-[13px] font-black leading-none">{table.label}</span>
+      <span className="text-sm font-black leading-none">{table.label}</span>
       {stageBadge ? (
-        <span className="rounded-full bg-black/25 px-1.5 py-px text-[8px] font-black uppercase tracking-wider leading-tight">
+        <span className="rounded-full bg-black/25 px-1.5 py-px text-caption font-black uppercase tracking-wider leading-tight">
           {hasPendingQr ? "APPROVE" : stageBadge}
         </span>
       ) : (
-        <span className="text-[9px] font-bold leading-none opacity-80">{table.capacity} seats</span>
+        <span className="text-caption font-bold leading-none opacity-80">{table.capacity} seats</span>
       )}
       {occupied && table.minutesSeated > 0 && (
-        <span className="tnum rounded-full bg-black/22 px-1.5 text-[9px] font-bold leading-tight">
+        <span className="tnum rounded-full bg-black/22 px-1.5 text-caption font-bold leading-tight">
           {turnLabel(table.minutesSeated)}
         </span>
       )}
@@ -519,14 +477,14 @@ function MiniStat({
 }) {
   return (
     <div className="card px-3 py-2">
-      <p className="text-[10px] font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
+      <p className="text-caption font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
       <p
         className="tnum text-lg font-extrabold leading-tight"
         style={{ color: tone === "warn" ? "var(--color-warn)" : "var(--color-ink)" }}
       >
         {value}
       </p>
-      {sub && <p className="truncate text-[11px] text-ink-faint">{sub}</p>}
+      {sub && <p className="truncate text-xs text-ink-faint">{sub}</p>}
     </div>
   );
 }
@@ -534,8 +492,8 @@ function MiniStat({
 function DetailTile({ label, value, tone, warn }: { label: string; value: string; tone?: string; warn?: boolean }) {
   return (
     <div className="rounded-lg border border-rule bg-paper px-2.5 py-1.5">
-      <p className="text-[10px] font-bold uppercase tracking-wide text-ink-faint">{label}</p>
-      <p className="truncate text-[13px] font-bold" style={{ color: warn ? "var(--color-late)" : tone ?? "var(--color-ink)" }}>
+      <p className="text-caption font-bold uppercase tracking-wide text-ink-faint">{label}</p>
+      <p className="truncate text-sm font-bold" style={{ color: warn ? "var(--color-late)" : tone ?? "var(--color-ink)" }}>
         {value}
       </p>
     </div>
@@ -557,142 +515,12 @@ function FilterChip({
     <button
       type="button"
       onClick={onClick}
-      className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-bold transition-colors ${
+      className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold transition-colors ${
         active ? "bg-ink text-white" : "bg-paper-sunken text-ink-soft hover:bg-rule"
       }`}
     >
       {color && <span className="size-2 rounded-full" style={{ background: color }} />}
       {children}
     </button>
-  );
-}
-
-/** Seat a party: choose size and server, optionally opening a ticket at once. */
-function SeatModal({
-  table,
-  servers,
-  onClose,
-  onSeated,
-}: {
-  table: TableSnapshot | null;
-  servers: FloorResponse["servers"];
-  onClose: () => void;
-  onSeated: (orderId: string | null) => void;
-}) {
-  const { user } = useStore();
-  const [guests, setGuests] = useState("2");
-  const [serverId, setServerId] = useState(user?.id ?? "");
-  const [openTicket, setOpenTicket] = useState(true);
-  const [busy, setBusy] = useState(false);
-
-  if (!table) return null;
-  const count = Math.max(1, Number(guests) || 1);
-  const tooBig = count > table.capacity;
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title={`Seat at ${table.label}`}
-      subtitle={`${table.sectionName} · capacity ${table.capacity}`}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            disabled={busy || tooBig}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                const result = await api.post<{ orderId: string | null; table: TableSnapshot }>(`floor/tables/${table.id}/seat`, {
-                  guests: count,
-                  serverId: serverId || null,
-                  createOrder: openTicket,
-                });
-                toast(`${count} seated at ${table.label}`, "ok");
-                onSeated(result.orderId);
-              } catch (error) {
-                toast(errorMessage(error), "late");
-                setBusy(false);
-              }
-            }}
-          >
-            Seat party
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <label className="block">
-          <span className="label">Party size</span>
-          <div className="flex items-center gap-2">
-            <button type="button" className="btn btn-soft !px-3" onClick={() => setGuests(String(Math.max(1, count - 1)))} aria-label="Fewer guests">
-              <Icon name="minus" className="size-4" />
-            </button>
-            <TextInput value={String(count)} onChange={setGuests} type="number" min={1} className="!w-20 text-center" />
-            <button type="button" className="btn btn-soft !px-3" onClick={() => setGuests(String(count + 1))} aria-label="More guests">
-              <Icon name="plus" className="size-4" />
-            </button>
-            <div className="flex flex-wrap gap-1">
-              {[2, 4, 6].map((size) => (
-                <button
-                  key={size}
-                  type="button"
-                  onClick={() => setGuests(String(size))}
-                  className={`btn !px-2 !py-1 !text-xs ${count === size ? "btn-primary" : "btn-ghost"}`}
-                >
-                  {size}
-                </button>
-              ))}
-            </div>
-          </div>
-          {tooBig && (
-            <span className="mt-1 block text-[11px] font-semibold text-late">
-              {table.label} seats {table.capacity} — this party will not fit.
-            </span>
-          )}
-        </label>
-
-        <label className="block">
-          <span className="label">Server</span>
-          <select className="field" value={serverId} onChange={(event) => setServerId(event.target.value)}>
-            <option value="">Unassigned</option>
-            {servers.map((server) => (
-              <option key={server.id} value={server.id}>
-                {server.name} — {server.roleTitle}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <button
-          type="button"
-          onClick={() => setOpenTicket((current) => !current)}
-          className="flex items-center gap-2.5 rounded-xl border border-rule bg-paper px-3 py-2.5 text-left"
-          aria-pressed={openTicket}
-        >
-          <span
-            className="flex size-5 shrink-0 items-center justify-center rounded-md border-2"
-            style={{
-              borderColor: openTicket ? "var(--color-brand-500)" : "var(--color-rule)",
-              background: openTicket ? "var(--color-brand-500)" : "transparent",
-            }}
-          >
-            {openTicket && <Icon name="check" className="size-3 text-white" />}
-          </span>
-          <span>
-            <span className="block text-[13px] font-bold text-ink">Open a ticket now</span>
-            <span className="block text-[11px] text-ink-faint">Otherwise the table is only marked seated.</span>
-          </span>
-        </button>
-
-        <Chip tone="info">
-          <Icon name="alert" className="size-3" />
-          Seating moves the table to “Seated” and starts the turn timer.
-        </Chip>
-      </div>
-    </Modal>
   );
 }

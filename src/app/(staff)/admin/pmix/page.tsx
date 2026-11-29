@@ -1,4 +1,5 @@
 "use client";
+import { PageLoadError } from "@/components/PageLoadError";
 
 /**
  * Screen 20 — Product Mix (menu engineering).
@@ -57,7 +58,7 @@ export default function PmixPage() {
   const [quadrantFilter, setQuadrantFilter] = useState<Quadrant | "all">("all");
 
   const query = rangeQuery(preset, from, to);
-  const { data } = usePoll<PmixResponse>(`reports/pmix?${query}`, { interval: 60000 });
+  const { data, error, reload } = usePoll<PmixResponse>(`reports/pmix${query}`, { interval: 60000 });
   const report = data?.report;
 
   const rows = useMemo(() => {
@@ -83,6 +84,8 @@ export default function PmixPage() {
     [report],
   );
 
+  if (error) return <PageLoadError error={error} onRetry={reload} />;
+
   if (!report) {
     return (
       <div className="p-6">
@@ -99,7 +102,7 @@ export default function PmixPage() {
       <div className="flex flex-wrap items-center gap-3">
         <div>
           <h1 className="text-[19px] font-extrabold text-ink">Product Mix</h1>
-          <p className="text-[12px] text-ink-faint">
+          <p className="text-xs text-ink-faint">
             {report.range.label} · {formatDay(report.range.from)} → {formatDay(report.range.to)}
           </p>
         </div>
@@ -165,12 +168,12 @@ export default function PmixPage() {
                 className="rounded-xl border-l-4 bg-paper px-3 py-2"
                 style={{ borderColor: QUADRANT_TONE[quadrant], border: `1px solid var(--color-rule)`, borderLeft: `4px solid ${QUADRANT_TONE[quadrant]}` }}
               >
-                <p className="flex items-center gap-1.5 text-[12px] font-black uppercase tracking-wide" style={{ color: QUADRANT_TONE[quadrant] }}>
+                <p className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wide" style={{ color: QUADRANT_TONE[quadrant] }}>
                   {meta.label}
-                  <span className="tnum rounded-full bg-paper-sunken px-1.5 text-[11px] text-ink-soft">{bucket?.count ?? 0}</span>
+                  <span className="tnum rounded-full bg-paper-sunken px-1.5 text-xs text-ink-soft">{bucket?.count ?? 0}</span>
                 </p>
-                <p className="mt-0.5 text-[11px] font-semibold text-ink-faint">{meta.blurb}</p>
-                <p className="mt-1 text-[11px] leading-snug text-ink-soft">{meta.action}</p>
+                <p className="mt-0.5 text-xs font-semibold text-ink-faint">{meta.blurb}</p>
+                <p className="mt-1 text-xs leading-snug text-ink-soft">{meta.action}</p>
               </div>
             );
           })}
@@ -222,7 +225,7 @@ export default function PmixPage() {
                         <span aria-hidden="true">{row.emoji || "🍽"}</span>
                         <span className="min-w-0">
                           <span className="block truncate font-semibold text-ink">{row.name}</span>
-                          <span className="block truncate text-[11px] text-ink-faint">
+                          <span className="block truncate text-xs text-ink-faint">
                             {row.category} · sells for {formatMoney(row.price)}
                           </span>
                         </span>
@@ -271,7 +274,7 @@ export default function PmixPage() {
       </Card>
 
       <Card title="How to read this" icon="report">
-        <ul className="grid gap-2 text-[12px] leading-relaxed text-ink-soft sm:grid-cols-2">
+        <ul className="grid gap-2 text-xs leading-relaxed text-ink-soft sm:grid-cols-2">
           <li className="flex gap-2">
             <Icon name="star" className="mt-0.5 size-4 shrink-0 text-ok" />
             <span>
@@ -309,11 +312,11 @@ export default function PmixPage() {
 function Tile({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: string }) {
   return (
     <div className="card card-pad">
-      <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
+      <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
       <p className="tnum mt-1 text-2xl font-extrabold leading-none" style={{ color: tone ?? "var(--color-ink)" }}>
         {value}
       </p>
-      {sub && <p className="mt-1 truncate text-[11px] text-ink-faint">{sub}</p>}
+      {sub && <p className="mt-1 truncate text-xs text-ink-faint">{sub}</p>}
     </div>
   );
 }
@@ -333,7 +336,7 @@ function FilterChip({
     <button
       type="button"
       onClick={onClick}
-      className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors"
+      className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold transition-colors"
       style={{
         background: active ? "var(--color-ink)" : "var(--color-paper-sunken)",
         color: active ? "#fff" : "var(--color-ink-soft)",

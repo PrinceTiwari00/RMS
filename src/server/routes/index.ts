@@ -12,17 +12,23 @@
  */
 import "./platform";
 import "./session";
+import "./notifications";
 import "./menu";
 import "./floor";
 import "./orders";
-import "./kitchen";
-import "./host";
+
+import "./kitchen-display";
+import "./service";
 import "./inventory";
-import "./purchasing";
+import "./stock-adjustments";
 import "./staff";
 import "./labor";
+import "./attendance";
 import "./reports";
+import "./reconcile";
+import "./daybook";
 import "./customer";
+import "./table-visits";
 import "./hardware";
 import "./setup";
 

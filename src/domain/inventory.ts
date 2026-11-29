@@ -84,11 +84,6 @@ export function varianceOf(expected: number, counted: number): number {
   return round2(counted - expected);
 }
 
-/** Recipe (BOM) cost of one portion, in paisa. */
-export function portionCost(components: { quantity_required: number; unit_cost: number }[]): number {
-  return Math.round(components.reduce((total, row) => total + row.quantity_required * row.unit_cost, 0));
-}
-
 export interface MarginInput {
   price: number;
   cost: number;

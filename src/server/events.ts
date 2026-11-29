@@ -8,6 +8,9 @@ import { EventEmitter } from "node:events";
 import { currentTenantScope } from "@/db/client";
 
 export type RmsEventType =
+  | "notification.created"
+  | "daybook.updated"
+  | "attendance.updated"
   | "session.updated"
   | "order.created"
   | "order.approved"

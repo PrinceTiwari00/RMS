@@ -19,6 +19,7 @@ import { ModifierModal, type ModifierSelection } from "@/components/ModifierModa
 import { WaitEngagementHub } from "@/components/guest/WaitEngagementHub";
 import { NeedSomethingModal } from "@/components/guest/NeedSomethingModal";
 import { GuestPaymentModal, GuestReceiptAndReview, type GuestPayResult } from "@/components/guest/GuestPaymentModal";
+import { CompletedVisit } from "@/components/guest/CompletedVisit";
 import { formatMoney } from "@/domain/money";
 import { priceOrder, type PricingSettings } from "@/domain/pricing";
 import type { TenderMethod } from "@/domain/checkout";
@@ -45,11 +46,14 @@ interface GuestStatus {
   stage: "idle" | "cart" | "pending_staff" | "cooking" | "ready" | "paid";
   session: TableSessionInfo | null;
   activeRequests: ServiceRequestInfo[];
+  fulfilledRequests?: ServiceRequestInfo[];
   estimatedRemainingSeconds: number;
   estimatedTotalSeconds: number;
   paidAmount: number;
   remainingDue: number;
   review: GuestReviewInfo | null;
+  orderingAllowed: boolean;
+  closedReason: "paid" | "cancelled" | "table_reset" | null;
 }
 
 interface CartLine {
@@ -71,8 +75,14 @@ interface CartLine {
 let cartSequence = 0;
 
 export function GuestOrdering({ token }: { token: string }) {
-  const initial = usePoll<GuestResponse>(`guest/${token}`, { interval: 0 });
-  const status = usePoll<GuestStatus>(`guest/${token}/status`, { interval: 5000 });
+  const submission = useRef<{ fingerprint: string; id: string } | null>(null);
+  const submitLock = useRef(false);
+  const [boundOrderId, setBoundOrderId] = useState<string | null>(null);
+  const [settledOrder, setSettledOrder] = useState<OrderSnapshot | null>(null);
+  const [visitEnded, setVisitEnded] = useState(false);
+  const checkQuery = boundOrderId ? `?order=${encodeURIComponent(boundOrderId)}` : "";
+  const initial = usePoll<GuestResponse>(`guest/${token}${checkQuery}`, { interval: 0, enabled: !visitEnded });
+  const status = usePoll<GuestStatus>(`guest/${token}/status${checkQuery}`, { interval: 5000, enabled: !visitEnded });
   const [categoryId, setCategoryId] = useState("all");
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -89,9 +99,29 @@ export function GuestOrdering({ token }: { token: string }) {
   const joinedRef = useRef(false);
 
   const data = initial.data;
-  const order = status.data?.order ?? data?.order ?? null;
-  const session = status.data?.session ?? data?.session ?? null;
+  const order = status.data ? status.data.order : data?.order ?? null;
+  const session = status.data ? status.data.session : data?.session ?? null;
   const activeRequests = status.data?.activeRequests ?? data?.activeRequests ?? [];
+  const orderingAllowed = status.data ? status.data.orderingAllowed : data?.orderingAllowed ?? false;
+  const paidOrder = settledOrder ?? (order?.status === "closed" ? order : null);
+
+  useEffect(() => {
+    if (order?.id && !boundOrderId) setBoundOrderId(order.id);
+  }, [order?.id, boundOrderId]);
+
+  useEffect(() => {
+    if (visitEnded || (!paidOrder && (!data || orderingAllowed))) return;
+    if (paidOrder) setSettledOrder(paidOrder);
+    setVisitEnded(true);
+    setCart([]);
+    setCartOpen(false);
+    setModifierItem(null);
+    setPaymentOpen(false);
+    setHelpOpen(false);
+    setGuestModalOpen(false);
+    joinedRef.current = true;
+    try { if (data?.tableId) window.sessionStorage.removeItem(`rms_guest_${data.tableId}`); } catch { /* storage is optional */ }
+  }, [paidOrder, orderingAllowed, data, visitEnded]);
 
   // SSE real-time sync for this restaurant & table
   useLiveEvents(
@@ -101,20 +131,22 @@ export function GuestOrdering({ token }: { token: string }) {
       } else if (
         ev.type === "order.updated" ||
         ev.type === "kds.updated" ||
-        ev.type === "help.updated" ||
-        ev.type === "table.session" ||
+        ev.type === "payment.updated" ||
+        ev.type === "session.updated" ||
+        ev.type === "service_request.updated" ||
+        ev.type === "service_request.created" ||
         ev.type === "floor.updated"
       ) {
         void status.reload();
         if (ev.type === "order.updated") void initial.reload();
       }
     },
-    { token, enabled: Boolean(data) },
+    { token, enabled: Boolean(data) && !visitEnded },
   );
 
   // Auto-join live shared table session on scan
   useEffect(() => {
-    if (!data || joinedRef.current) return;
+    if (!data || !data.orderingAllowed || visitEnded || paidOrder || joinedRef.current) return;
     joinedRef.current = true;
     const storageKey = `rms_guest_${data.tableId}`;
     let savedGuestId: string | undefined;
@@ -178,6 +210,7 @@ export function GuestOrdering({ token }: { token: string }) {
   }, [cart, data?.pricing]);
 
   function addToCart(item: MenuItem, selection: ModifierSelection) {
+    if (!orderingAllowed || visitEnded || paidOrder) return;
     const options = item.groups
       .flatMap((group) => group.options)
       .filter((option) => selection.optionIds.includes(option.id));
@@ -218,10 +251,15 @@ export function GuestOrdering({ token }: { token: string }) {
   }
 
   async function submitOrder() {
-    if (!cart.length || busy) return;
+    if (!cart.length || busy || submitLock.current || !orderingAllowed || visitEnded || paidOrder) return;
+    submitLock.current = true;
+    const fingerprint = JSON.stringify(cart);
+    if (submission.current?.fingerprint !== fingerprint) submission.current = {fingerprint,id:crypto.randomUUID()};
     setBusy(true);
     try {
       const result = await api.post<{ order: OrderSnapshot; requiresStaffApproval: boolean }>(`guest/${token}/order`, {
+        requestId: submission.current.id,
+        orderId: boundOrderId ?? order?.id ?? null,
         guestId: currentGuest?.id ?? null,
         guestName: currentGuest?.name ?? "",
         lines: cart.map((line) => ({
@@ -233,6 +271,7 @@ export function GuestOrdering({ token }: { token: string }) {
         })),
       });
       setCart([]);
+      submission.current = null;
       setCartOpen(false);
       await Promise.all([initial.reload(), status.reload()]);
       toast(
@@ -244,6 +283,7 @@ export function GuestOrdering({ token }: { token: string }) {
     } catch (error) {
       toast(errorMessage(error), "late");
     } finally {
+      submitLock.current = false;
       setBusy(false);
     }
   }
@@ -302,6 +342,10 @@ export function GuestOrdering({ token }: { token: string }) {
     );
   }
 
+  if (paidOrder || visitEnded || !orderingAllowed) {
+    return <CompletedVisit restaurant={data.restaurantName} table={data.tableLabel} order={paidOrder} />;
+  }
+
   const cartPanel = (
     <CartContents
       cart={cart}
@@ -331,7 +375,7 @@ export function GuestOrdering({ token }: { token: string }) {
               <h1 className="truncate text-base font-black text-ink">{data.restaurantName}</h1>
               <Chip tone="brand">{data.tableLabel}</Chip>
             </div>
-            <p className="truncate text-[11px] text-ink-faint">{data.tagline}</p>
+            <p className="truncate text-xs text-ink-faint">{data.tagline}</p>
           </div>
 
           {/* Multi-guest session avatars */}
@@ -346,14 +390,14 @@ export function GuestOrdering({ token }: { token: string }) {
                 {guests.slice(0, 4).map((g) => (
                   <span
                     key={g.id}
-                    className="flex size-6 items-center justify-center rounded-full border-2 border-paper-raised text-[10px] font-black text-white"
+                    className="flex size-6 items-center justify-center rounded-full border-2 border-paper-raised text-caption font-black text-white"
                     style={{ background: g.color }}
                   >
                     {g.initials}
                   </span>
                 ))}
               </span>
-              <span className="text-[11px] text-ink-soft">{guests.length} {guests.length === 1 ? "guest" : "guests"}</span>
+              <span className="text-xs text-ink-soft">{guests.length} {guests.length === 1 ? "guest" : "guests"}</span>
             </button>
           )}
 
@@ -396,7 +440,7 @@ export function GuestOrdering({ token }: { token: string }) {
           <section className="mt-1">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
               <div>
-                <p className="text-[11px] font-black uppercase tracking-[0.12em] text-brand-600">
+                <p className="text-xs font-black uppercase tracking-[0.12em] text-brand-600">
                   Order to {data.tableLabel}
                 </p>
                 <h2 className="mt-0.5 text-2xl font-black tracking-tight text-ink">What can we bring you?</h2>
@@ -408,7 +452,7 @@ export function GuestOrdering({ token }: { token: string }) {
                   className="flex items-center gap-1.5 rounded-full border border-rule bg-paper-raised px-3 py-1 text-xs font-bold text-ink-soft hover:border-brand-300"
                 >
                   <span
-                    className="flex size-5 items-center justify-center rounded-full text-[9px] font-black text-white"
+                    className="flex size-5 items-center justify-center rounded-full text-caption font-black text-white"
                     style={{ background: currentGuest.color }}
                   >
                     {currentGuest.initials}
@@ -456,12 +500,12 @@ export function GuestOrdering({ token }: { token: string }) {
                       </div>
                     </div>
                     <h3 className="mt-2.5 line-clamp-2 text-sm font-extrabold leading-tight text-ink">{item.name}</h3>
-                    <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-ink-faint">{item.description}</p>
+                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-faint">{item.description}</p>
                     <div className="mt-auto flex items-end justify-between gap-2 pt-3">
                       <div>
                         <span className="tnum text-sm font-black text-brand-600">{formatMoney(item.price)}</span>
                         {item.spiceLevel > 0 && (
-                          <span className="ml-1.5 text-[10px]" aria-label={`Spice ${item.spiceLevel}`}>
+                          <span className="ml-1.5 text-caption" aria-label={`Spice ${item.spiceLevel}`}>
                             {"🌶️".repeat(Math.min(3, item.spiceLevel))}
                           </span>
                         )}
@@ -490,7 +534,7 @@ export function GuestOrdering({ token }: { token: string }) {
             </div>
             {cartPanel}
           </div>
-          <p className="mt-3 px-2 text-center text-[11px] leading-relaxed text-ink-faint">
+          <p className="mt-3 px-2 text-center text-xs leading-relaxed text-ink-faint">
             Prices include the VAT and service charge shown before you order.
           </p>
         </aside>
@@ -518,7 +562,7 @@ export function GuestOrdering({ token }: { token: string }) {
           <div className="flex flex-wrap gap-2">
             {guests.map((g) => (
               <div key={g.id} className="flex items-center gap-2 rounded-full border border-rule bg-paper px-3 py-1.5 text-xs font-bold">
-                <span className="flex size-5 items-center justify-center rounded-full text-[10px] font-black text-white" style={{ background: g.color }}>
+                <span className="flex size-5 items-center justify-center rounded-full text-caption font-black text-white" style={{ background: g.color }}>
                   {g.initials}
                 </span>
                 <span>{g.name}</span>
@@ -553,6 +597,7 @@ export function GuestOrdering({ token }: { token: string }) {
         tableLabel={data.tableLabel}
         currentGuest={currentGuest}
         activeRequests={activeRequests}
+        fulfilledRequests={status.data?.fulfilledRequests ?? data?.fulfilledRequests ?? []}
         onRequested={() => void status.reload()}
       />
 
@@ -571,12 +616,13 @@ export function GuestOrdering({ token }: { token: string }) {
           onPaid={(result) => {
             setPaymentOpen(false);
             setReceipt(result);
+            if (result.paidInFull) setSettledOrder(result.order);
             void Promise.all([initial.reload(), status.reload()]);
           }}
         />
       )}
 
-      <footer className="mx-auto max-w-[1500px] px-6 pb-6 pt-3 text-center text-[11px] text-ink-faint lg:text-left">
+      <footer className="mx-auto max-w-[1500px] px-6 pb-6 pt-3 text-center text-xs text-ink-faint lg:text-left">
         {data.address && <span>{data.address} · </span>}
         {data.phone && <a href={`tel:${data.phone}`} className="font-semibold text-brand-600">{data.phone}</a>}
       </footer>
@@ -629,7 +675,7 @@ function CartContents({
                 <p className="truncate text-xs text-ink-faint">{line.modifiers.map((m) => m.name).join(", ")}</p>
               )}
               {line.upsellName && line.upsellPrice !== undefined && (
-                <p className="mt-0.5 text-[11px] font-bold text-ember-600">
+                <p className="mt-0.5 text-xs font-bold text-ember-600">
                   + {line.upsellName} (Deal · {formatMoney(line.upsellPrice)})
                 </p>
               )}

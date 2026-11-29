@@ -13,7 +13,6 @@
  * A single-restaurant deployment can skip the picker entirely.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useStore } from "@/lib/store";
 import { api, errorMessage } from "@/lib/api";
@@ -24,7 +23,6 @@ const MAX_PIN = 6;
 
 export default function LoginPage() {
   const { signIn, state, loading } = useStore();
-  const router = useRouter();
   const [pin, setPin] = useState("");
   const [clockIn, setClockIn] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -87,9 +85,9 @@ export default function LoginPage() {
       try {
         const user = await signIn(value, clockIn, tenantCode || undefined);
         toast(`Welcome, ${user.name.split(" ")[0]}${clockIn ? " — clocked in" : ""}`, "ok");
-        const landing = await pickLanding();
-        router.replace(landing);
-        router.refresh();
+        // Start a fresh request with the new session cookie. The server's index
+        // route selects the permitted workspace without racing a router refresh.
+        window.location.replace("/");
       } catch (caught) {
         const message = errorMessage(caught);
         setError(message);
@@ -101,31 +99,8 @@ export default function LoginPage() {
         submitLock.current = false;
       }
     },
-    [signIn, clockIn, tenantCode, router],
+    [signIn, clockIn, tenantCode],
   );
-
-  // Route by permission, the same way the server-side index does.
-  const pickLanding = useCallback(async () => {
-    const result = await api.get<{ user: { permissions: string[] } | null; settings: { qrOrderingEnabled: boolean } }>(
-      "bootstrap",
-    );
-    const permissions = new Set(result.user?.permissions ?? []);
-    const candidates: [string, string | null][] = [
-      ["/pos", "pos.open"],
-      ["/floor", "host.seat"],
-      ["/host", "host.waitlist"],
-      ["/kds/grill", "kds.view"],
-      ["/expo", "kds.bump"],
-      ["/prep", "kds.prep"],
-      ["/admin/menu", "admin.menu"],
-      ["/admin/inventory", "admin.inventory"],
-      ["/admin/schedule", "admin.schedule"],
-      ["/admin/executive", "reports.executive"],
-      ["/admin/settings", "admin.settings"],
-      ["/cfd", "guest.cfd"],
-    ];
-    return candidates.find(([, permission]) => !permission || permissions.has(permission))?.[0] ?? "/login";
-  }, []);
 
   const press = useCallback(
     (digit: string) => {
@@ -133,15 +108,17 @@ export default function LoginPage() {
       setPin((current) => {
         if (current.length >= MAX_PIN) return current;
         const next = current + digit;
-        // A complete 4-digit PIN submits at once unless a 6-digit PIN could
-        // still match this prefix — then wait for the remaining digits.
-        if (next.length === 4) window.setTimeout(() => void submit(next), 90);
-        else if (next.length === 6) window.setTimeout(() => void submit(next), 0);
         return next;
       });
     },
-    [busy, submit],
+    [busy],
   );
+
+  // Four digits can be the prefix of a six-digit PIN. Sign in / Enter confirms
+  // shorter PINs; only the maximum length is unambiguous for auto-submission.
+  useEffect(() => {
+    if (pin.length === MAX_PIN && !busy) void submit(pin);
+  }, [pin, busy, submit]);
 
   const backspace = useCallback(() => {
     if (busy) return;
@@ -185,27 +162,27 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <div className="relative my-8 max-w-md lg:my-0">
+        <div className="relative my-8 max-w-lg lg:my-0">
           <h1 className="text-3xl font-black leading-[1.15] lg:text-[40px]">
             Clock on to the
             <br />
             <span className="text-brand-300">floor terminal.</span>
           </h1>
-          <p className="mt-3 text-sm leading-relaxed text-stage-soft">
+          <p className="mt-4 text-base leading-relaxed text-stage-soft">
             Enter your shift PIN to unlock the terminal. Front of house, the kitchen board and the back office all sit
             behind this one pad — what you see afterwards depends on your role.
           </p>
 
-          <div className="mt-6 grid grid-cols-3 gap-2.5">
+          <div className="mt-8 grid gap-3 sm:grid-cols-3">
             {[
               { label: "Front of house", value: "POS · Floor · Host", icon: "pos" as const },
               { label: "Back of house", value: "KDS · Expo · Prep", icon: "kitchen" as const },
               { label: "Back office", value: "Menu · Stock · Payroll", icon: "chart" as const },
             ].map((tile) => (
-              <div key={tile.label} className="rounded-xl border border-stage-rule bg-stage-raised p-3">
+              <div key={tile.label} className="rounded-2xl border border-stage-rule bg-stage-raised p-4">
                 <Icon name={tile.icon} className="size-5 text-brand-300" />
-                <p className="mt-2 text-[11px] font-bold uppercase tracking-wide text-stage-soft">{tile.label}</p>
-                <p className="mt-0.5 text-xs font-semibold text-stage-ink">{tile.value}</p>
+                <p className="mt-3 text-xs font-semibold text-stage-soft">{tile.label}</p>
+                <p className="mt-1 text-xs font-medium text-stage-ink">{tile.value}</p>
               </div>
             ))}
           </div>
@@ -225,19 +202,19 @@ export default function LoginPage() {
 
       {/* -------------------------------------------------------------- right: pad */}
       <div className="flex flex-1 items-center justify-center bg-paper px-4 py-8 lg:px-10">
-        <div className="w-full max-w-sm">
+        <div className="w-full max-w-[420px]">
           <div className="card mb-3 px-4 py-3">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-[10px] font-black uppercase tracking-[0.09em] text-ink-faint">Restaurant</p>
+                <p className="text-caption font-black uppercase tracking-[0.09em] text-ink-faint">Restaurant</p>
                 <p className="truncate text-sm font-extrabold text-ink">
                   {activeTenant ? activeTenant.name : tenantCode || "Select your restaurant"}
                 </p>
-                <p className="truncate text-[11px] text-ink-faint">
+                <p className="truncate text-xs text-ink-faint">
                   {activeTenant?.tagline || "PINs are unique within one restaurant"}
                 </p>
               </div>
-              <span className="rounded-lg bg-paper-sunken px-2 py-1 font-mono text-[11px] font-bold text-ink-soft">
+              <span className="rounded-lg bg-paper-sunken px-2 py-1 font-mono text-xs font-bold text-ink-soft">
                 {tenantCode || "—"}
               </span>
             </div>
@@ -246,7 +223,7 @@ export default function LoginPage() {
               <label className="mt-2 block">
                 <span className="sr-only">Restaurant code</span>
                 <select
-                  className="field !py-2 text-[13px] font-semibold"
+                  className="field !py-2 text-sm font-semibold"
                   value={tenantCode}
                   onChange={(event) => {
                     setTenantCode(event.target.value);
@@ -266,7 +243,7 @@ export default function LoginPage() {
               <label className="mt-2 block">
                 <span className="sr-only">Restaurant code</span>
                 <input
-                  className="field !py-2 font-mono text-[13px]"
+                  className="field !py-2 font-mono text-sm"
                   value={tenantCode}
                   onChange={(event) => {
                     setTenantCode(event.target.value.trim().toLowerCase());
@@ -290,7 +267,8 @@ export default function LoginPage() {
             }`}</style>
 
             <div className="mb-4 text-center">
-              <p className="text-[11px] font-bold uppercase tracking-[0.09em] text-ink-faint">Shift PIN</p>
+              <h2 className="text-2xl font-bold tracking-tight text-ink">Welcome back</h2>
+              <p className="mt-1 text-sm text-ink-soft">Enter your shift PIN to sign in</p>
               <div className="mt-3 flex items-center justify-center gap-2.5" aria-live="polite" aria-label={`${pin.length} digits entered`}>
                 {dots.map((_, index) => (
                   <span
@@ -304,7 +282,7 @@ export default function LoginPage() {
                   />
                 ))}
               </div>
-              <p className="mt-2 h-4 text-xs font-semibold text-late">{error ?? ""}</p>
+              <p role="alert" className="mt-2 min-h-5 text-xs font-semibold text-late">{error ?? ""}</p>
             </div>
 
             {/* Clock-in intent — explicit, because it starts a paid shift. */}
@@ -324,9 +302,9 @@ export default function LoginPage() {
                 {clockIn && <Icon name="check" className="size-3 text-white" />}
               </span>
               <span className="min-w-0">
-                <span className="block text-[13px] font-bold text-ink">Clock in for my shift</span>
-                <span className="block text-[11px] text-ink-faint">
-                  {clockIn ? "Opens a time entry at the current moment" : "Unlocks the terminal only — no time recorded"}
+                <span className="block text-sm font-bold text-ink">Clock in & mark attendance</span>
+                <span className="block text-xs text-ink-faint">
+                  {clockIn ? "Records your arrival. Manage breaks and clock out in My attendance." : "Unlocks the terminal only — no attendance punch"}
                 </span>
               </span>
             </button>
@@ -360,13 +338,13 @@ export default function LoginPage() {
 
           {sessionInfo?.setupRequired && (
             <div className="card card-pad mt-3 border-brand-200 bg-brand-50">
-              <p className="flex items-center gap-2 text-[12px] font-extrabold text-brand-800"><Icon name="lock" className="size-4" />Platform setup required</p>
-              <p className="mt-1 text-[11px] leading-relaxed text-brand-700">No super admin exists yet. Create the platform account and your first restaurant in the platform console.</p>
+              <p className="flex items-center gap-2 text-xs font-extrabold text-brand-800"><Icon name="lock" className="size-4" />Platform setup required</p>
+              <p className="mt-1 text-xs leading-relaxed text-brand-700">No super admin exists yet. Create the platform account and your first restaurant in the platform console.</p>
               <Link href="/platform" className="btn btn-primary mt-3 w-full">Open platform console<Icon name="arrow-right" className="size-4" /></Link>
             </div>
           )}
 
-          <p className="mt-3 text-center text-[11px] text-ink-faint">
+          <p className="mt-3 text-center text-xs text-ink-faint">
             Platform operator? <Link href="/platform" className="font-bold text-brand-700 hover:underline">Super admin console</Link>
           </p>
 
@@ -374,9 +352,9 @@ export default function LoginPage() {
             <div className="card card-pad mt-3">
               <div className="mb-2 flex items-center gap-2">
                 <Icon name="alert" className="size-4 text-warn" />
-                <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Demo PINs</p>
+                <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Demo PINs</p>
               </div>
-              <p className="mb-2.5 text-[11px] leading-relaxed text-ink-faint">
+              <p className="mb-2.5 text-xs leading-relaxed text-ink-faint">
                 This is demo data. In production PINs are hashed at rest and never returned to the browser.
               </p>
               <div className="flex flex-wrap gap-1.5">
@@ -388,7 +366,7 @@ export default function LoginPage() {
                       setPin("");
                       void submit(member.pin ?? "");
                     }}
-                    className="flex items-center gap-1.5 rounded-lg border border-rule bg-paper px-2 py-1 text-[11px] font-semibold text-ink-soft transition-colors hover:border-brand-300 hover:text-ink"
+                    className="flex items-center gap-1.5 rounded-lg border border-rule bg-paper px-2 py-1 text-xs font-semibold text-ink-soft transition-colors hover:border-brand-300 hover:text-ink"
                     title={`Sign in as ${member.name} (${member.roleTitle})`}
                   >
                     <Avatar name={member.name} initials={member.initials} color={member.color} size={18} />
@@ -425,7 +403,7 @@ function PadKey({
       aria-label={isDigit ? `Digit ${label}` : label}
       disabled={disabled}
       onClick={() => onPress(label)}
-      className={`flex h-14 items-center justify-center rounded-xl border text-xl font-bold transition-all active:scale-[0.97] disabled:opacity-40 ${
+      className={`flex h-16 items-center justify-center rounded-2xl border text-2xl font-semibold transition-all active:scale-[0.97] disabled:opacity-40 ${
         muted
           ? "border-rule bg-paper-sunken text-ink-soft hover:bg-rule"
           : "border-rule bg-paper-raised text-ink hover:border-brand-300 hover:bg-brand-50"

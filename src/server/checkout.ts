@@ -1,19 +1,24 @@
+import { notifyStaff } from "@/server/notifications";
 import { isDemoMode } from "@/lib/session";
 /**
  * Checkout service.
  *
  * Closing a check is the one operation that must never half-happen: tenders,
- * the frozen money snapshot, BOM stock deduction, the audit trail and the table
+ * the frozen money snapshot, piece stock deduction, the audit trail and the table
  * state change all commit together or not at all. Tips are stored per tender so
  * card tip-adjust and the nightly tip payout both have a source of truth.
  */
 import { all, get, run, tx, uuid } from "@/db/client";
-import { badRequest, notFound } from "@/server/router";
+import { badRequest, forbidden, notFound } from "@/server/router";
+import { can } from "@/domain/permissions";
+import { authorizeSensitiveAction } from "@/server/approvals";
 import { audit } from "@/server/audit";
+import { emitEvent } from "@/server/events";
 import { getSettings } from "@/server/settings";
 import { requireOrder, getOrder } from "@/server/orders";
 import { deductForOrder } from "@/server/inventory";
-import { buildSplit, summarizeTenders, type SplitMode, type Tender, type TenderMethod } from "@/domain/checkout";
+import { buildSplit, summarizeTenders, paymentCategory, type SplitMode, type Tender, type TenderMethod } from "@/domain/checkout";
+import { orderRequest } from "@/server/order-requests";
 import { buildEmvQr } from "@/domain/qr";
 import QRCode from "qrcode";
 
@@ -61,10 +66,12 @@ export function previewSplit(orderId: string, mode: SplitMode): SplitPreview {
 }
 
 export interface CloseInput {
+  requestId?: string;
   tenders: { method: string; amount: number; tip?: number; label?: string; authCode?: string; last4?: string }[];
   /** Force-close a ticket whose kitchen lines are not all ready (manager only). */
   force?: boolean;
   note?: string;
+  managerPin?: string;
 }
 
 export interface CloseResult {
@@ -92,163 +99,186 @@ export interface ReceiptLine {
 }
 
 export function closeCheck(orderId: string, input: CloseInput, actor: SessionUser | null): CloseResult {
-  const order = requireOrder(orderId);
-  if (order.status === "closed") throw badRequest("That check is already closed");
-  if (!order.activeItems.length) throw badRequest("An empty ticket cannot be checked out");
+  const { requestId, ...details } = input;
+  return orderRequest(`checkout:${orderId}`, requestId, details, () => {
+    const order = requireOrder(orderId);
+    if (order.status === "closed" || order.status === "voided") throw badRequest("That ticket is already closed or cancelled");
+    if (!order.activeItems.length) throw badRequest("An empty ticket cannot be checked out");
+    if (order.approvalStatus === "pending_staff") throw badRequest("Approve this guest order before taking payment");
+    if (input.force) {
+      if (!actor || !can(actor.permissions, "reports.zreport")) throw forbidden("Only a shift manager can override kitchen readiness");
+      if (!input.note?.trim()) throw badRequest("Enter a reason for the manager override");
+    }
 
-  if (order.status === "sent" && !order.allReady && !input.force) {
-    const outstanding = order.activeItems.filter((line) => line.kdsStatus !== "READY");
-    throw badRequest(
-      `${outstanding.length} item(s) are not ready yet: ${outstanding.map((line) => line.name).join(", ")}`,
-    );
-  }
-
-  const settings = getSettings();
-  const pricing = priceOrder(
-    order.items.map((line) => ({
-      quantity: line.quantity,
-      unitPrice: line.unitPrice,
-      modifiers: line.modifiers.map((modifier) => ({ price: modifier.price })),
-      isVoid: line.isVoid,
-    })),
-    order.discount,
-    { vatRate: settings.vatRate, vatInclusive: settings.vatInclusive, serviceChargeRate: settings.serviceChargeRate },
-  );
-
-  const tenders: Tender[] = (input.tenders ?? []).map((tender) => ({
-    method: normalizeMethod(tender.method),
-    amount: Math.round(Number(tender.amount ?? 0)),
-    tip: Math.round(Number(tender.tip ?? 0)),
-    label: String(tender.label ?? ""),
-    authCode: tender.authCode ?? undefined,
-    last4: tender.last4 ?? undefined,
-  }));
-
-  if (!tenders.length) throw badRequest("Choose at least one payment method");
-  for (const tender of tenders) {
-    if (tender.amount <= 0 && tender.method !== "comp") throw badRequest("Tender amount must be greater than zero");
-  }
-
-  const summary = summarizeTenders(pricing.total, tenders);
-  if (summary.remaining > 0) {
-    throw badRequest(`Short by Rs ${(summary.remaining / 100).toFixed(2)} — the check total is Rs ${(pricing.total / 100).toFixed(2)}`);
-  }
-  // Only cash can over-tender; a card terminal cannot give change back.
-  const nonCashOver = tenders.filter((tender) => tender.method !== "cash").reduce((total, tender) => total + tender.amount, 0);
-  if (nonCashOver > pricing.total && tenders.every((tender) => tender.method !== "cash")) {
-    throw badRequest("A card or wallet tender cannot exceed the amount due");
-  }
-
-  const storedExposure = offlineExposure();
-  const offlineTenders = tenders.filter((tender) => tender.method === "card" && tender.authCode?.startsWith("OFFLINE"));
-  if (offlineTenders.length && (!isDemoMode() || !settings.offlinePaymentsEnabled)) {
-    throw badRequest("Offline card approvals are disabled in Order Workflow settings");
-  }
-  const offlineAmount = offlineTenders.reduce((total, tender) => total + tender.amount, 0);
-  if (offlineAmount > storedExposure.available) {
-    throw badRequest(`Store-and-forward risk limit reached (Rs ${(storedExposure.available / 100).toFixed(2)} available)`);
-  }
-
-  const businessDate = order.businessDate ?? businessDateNow();
-  const stamp = nowStamp();
-  const tipTotal = tenders.reduce((total, tender) => total + (tender.tip ?? 0), 0);
-  const paymentIds: string[] = [];
-
-  const movements = tx(() => {
-    for (const tender of tenders) {
-      const paymentId = uuid();
-      paymentIds.push(paymentId);
-      const isOffline = tender.method === "card" && tender.authCode?.startsWith("OFFLINE");
-      run(
-        `INSERT INTO payments (id, order_id, method, amount, tip, status, label, auth_code, last4, card_token, created_at, business_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        paymentId,
-        orderId,
-        tender.method,
-        tender.amount,
-        tender.tip ?? 0,
-        isOffline ? "stored" : "captured",
-        tender.label ?? "",
-        tender.authCode ?? null,
-        tender.last4 ?? null,
-        isOffline ? `tok_${uuid().slice(0, 12)}` : null,
-        stamp,
-        businessDate,
+    if (order.status === "sent" && !order.allReady && !input.force) {
+      const outstanding = order.activeItems.filter((line) => line.kdsStatus !== "READY");
+      throw badRequest(
+        `${outstanding.length} item(s) are not ready yet: ${outstanding.map((line) => line.name).join(", ")}`,
       );
     }
 
-    // Freeze the money snapshot on the ticket.
-    const closed = run(
-      `UPDATE orders SET status = 'closed', subtotal = ?, discount = ?, vat = ?, service_charge = ?, tip = ?, total = ?,
-         closed_at = ?, note = COALESCE(NULLIF(?, ''), note), business_date = ?
-        WHERE id = ? AND status IN ('open','sent')`,
-      pricing.subtotal,
-      pricing.discount,
-      pricing.vat,
-      pricing.serviceCharge,
-      tipTotal,
-      pricing.total + tipTotal,
-      stamp,
-      input.note ?? "",
-      businessDate,
-      orderId,
-    ).changes;
-    if (!closed) throw badRequest("That ticket has already been closed");
+    const settings = getSettings();
+    const pricing = priceOrder(
+      order.items.map((line) => ({
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        modifiers: line.modifiers.map((modifier) => ({ price: modifier.price })),
+        isVoid: line.isVoid,
+      })),
+      order.discount,
+      { vatRate: settings.vatRate, vatInclusive: settings.vatInclusive, serviceChargeRate: settings.serviceChargeRate },
+    );
 
-    // Consume the ingredients now that the sale is real.
-    const deducted = deductForOrder(orderId, actor);
+    const tenders: Tender[] = (input.tenders ?? []).map((tender) => ({
+      method: normalizeMethod(tender.method),
+      amount: Number(tender.amount ?? 0),
+      tip: Number(tender.tip ?? 0),
+      label: String(tender.label ?? ""),
+      authCode: tender.authCode ?? undefined,
+      last4: tender.last4 ?? undefined,
+    }));
 
-    // Walk the table through billed -> dirty inside the same transaction.
-    if (order.tableId) {
-      const table = get<{ status: string }>("SELECT status FROM tables WHERE id = ?", order.tableId);
-      if (table && table.status === "ordered") {
-        run("UPDATE tables SET status = 'billed' WHERE id = ?", order.tableId);
-      }
-      const after = get<{ status: string }>("SELECT status FROM tables WHERE id = ?", order.tableId);
-      if (after && after.status === "billed") {
-        run("UPDATE tables SET status = 'dirty' WHERE id = ?", order.tableId);
-      }
-      run("UPDATE tables SET guests = 0, seated_at = NULL WHERE id = ? AND status = 'dirty'", order.tableId);
+    if (!tenders.length) throw badRequest("Choose at least one payment method");
+    for (const tender of tenders) {
+      if (!Number.isSafeInteger(tender.amount) || tender.amount < 0 || !Number.isSafeInteger(tender.tip ?? 0) || (tender.tip ?? 0) < 0) throw badRequest("Tender amounts and tips must be non-negative whole paisa");
+      if (tender.amount <= 0 && tender.method !== "comp") throw badRequest("Tender amount must be greater than zero");
     }
-    return deducted;
-  });
+    if (tenders.some((tender) => tender.method === "comp")) {
+      if (!actor) throw forbidden("A staff member must authorize complimentary tenders");
+      authorizeSensitiveAction(actor, "comp", input.managerPin);
+    }
 
-  audit(
-    actor,
-    "pos.checkout",
-    "order",
-    orderId,
-    `check ${order.checkNumber ?? ""} closed for Rs ${((pricing.total + tipTotal) / 100).toFixed(2)} via ${tenders.map((tender) => tender.method).join("+")}`,
-  );
+    const previousPayments = order.tenders.filter(tender => tender.status === "captured");
+    const alreadyPaid = previousPayments.reduce((sum,tender) => sum+tender.amount,0);
+    if (!Number.isSafeInteger(pricing.total) || !Number.isSafeInteger(alreadyPaid) || !Number.isSafeInteger(tenders.reduce((sum,tender)=>sum+tender.amount,0))) throw badRequest("Payment total is outside the supported range");
+    const amountDue = Math.max(0,pricing.total-alreadyPaid);
+    const summary = summarizeTenders(amountDue, tenders);
+    if (summary.remaining > 0) {
+      throw badRequest(`Short by Rs ${(summary.remaining / 100).toFixed(2)} — the check total is Rs ${(pricing.total / 100).toFixed(2)}`);
+    }
+    // Only cash can over-tender; a card terminal cannot give change back.
+    const nonCashOver = tenders.filter((tender) => tender.method !== "cash").reduce((total, tender) => total + tender.amount, 0);
+    if (nonCashOver > amountDue) {
+      throw badRequest("A card or wallet tender cannot exceed the amount due");
+    }
 
-  return {
-    orderId,
-    checkNumber: order.checkNumber,
-    tableLabel: order.tableLabel,
-    subtotal: pricing.subtotal,
-    discount: pricing.discount,
-    vat: pricing.vat,
-    serviceCharge: pricing.serviceCharge,
-    tip: tipTotal,
-    total: pricing.total,
-    grandTotal: pricing.total + tipTotal,
-    changeDue: summary.changeDue,
-    tenders: all<{ id: string; method: string; amount: number; tip: number; label: string; status: string; created_at: string }>(
-      "SELECT * FROM payments WHERE order_id = ? ORDER BY created_at",
+    const storedExposure = offlineExposure();
+    const offlineTenders = tenders.filter((tender) => tender.method === "card" && tender.authCode?.startsWith("OFFLINE"));
+    if (offlineTenders.length && (!isDemoMode() || !settings.offlinePaymentsEnabled)) {
+      throw badRequest("Offline card approvals are disabled in Order Workflow settings");
+    }
+    const offlineAmount = offlineTenders.reduce((total, tender) => total + tender.amount, 0);
+    if (offlineAmount > storedExposure.available) {
+      throw badRequest(`Store-and-forward risk limit reached (Rs ${(storedExposure.available / 100).toFixed(2)} available)`);
+    }
+
+    const businessDate = order.businessDate ?? businessDateNow();
+    if (get<{status:string}>("SELECT status FROM business_days WHERE business_date=?",businessDate)?.status==="closed") throw badRequest("This business day is closed; payment was not recorded");
+    const stamp = nowStamp();
+    const tipTotal = [...previousPayments,...tenders].reduce((total, tender) => total + (tender.tip ?? 0), 0);
+    if (!Number.isSafeInteger(tipTotal) || !Number.isSafeInteger(pricing.total+tipTotal)) throw badRequest("Payment total is outside the supported range");
+    const paymentIds: string[] = [];
+
+    const movements = tx(() => {
+      for (const tender of tenders) {
+        const paymentId = uuid();
+        paymentIds.push(paymentId);
+        const isOffline = tender.method === "card" && tender.authCode?.startsWith("OFFLINE");
+        run(
+          `INSERT INTO payments (id, order_id, method, amount, tip, status, label, auth_code, last4, card_token, created_at, business_date, payment_category)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          paymentId,
+          orderId,
+          tender.method,
+          tender.amount,
+          tender.tip ?? 0,
+          isOffline ? "stored" : "captured",
+          tender.label ?? "",
+          tender.authCode ?? null,
+          tender.last4 ?? null,
+          isOffline ? `tok_${uuid().slice(0, 12)}` : null,
+          stamp,
+          businessDate,
+          paymentCategory(tender.method),
+        );
+      }
+
+      // Freeze the money snapshot on the ticket.
+      const closed = run(
+        `UPDATE orders SET status = 'closed', subtotal = ?, discount = ?, vat = ?, service_charge = ?, tip = ?, total = ?,
+           closed_at = ?, note = COALESCE(NULLIF(?, ''), note), business_date = ?
+          WHERE id = ? AND status IN ('open','sent')`,
+        pricing.subtotal,
+        pricing.discount,
+        pricing.vat,
+        pricing.serviceCharge,
+        tipTotal,
+        pricing.total + tipTotal,
+        stamp,
+        input.note ?? "",
+        businessDate,
+        orderId,
+      ).changes;
+      if (!closed) throw badRequest("That ticket has already been closed");
+
+      // Post the reserved sellable pieces now that the sale is settled.
+      const deducted = deductForOrder(orderId, actor);
+
+      // Walk the table through billed -> dirty inside the same transaction.
+      if (order.tableId && !get("SELECT id FROM orders WHERE table_id=? AND status IN ('open','sent')", order.tableId)) {
+        run("UPDATE tables SET status='dirty',guests=0,seated_at=NULL WHERE id=?", order.tableId);
+        run("UPDATE table_sessions SET status='closed',closed_at=? WHERE table_id=? AND status='active'", stamp, order.tableId);
+        run("UPDATE service_requests SET status='resolved',resolved_at=COALESCE(resolved_at,?) WHERE table_id=? AND status!='resolved'", stamp, order.tableId);
+      }
+      notifyStaff({ kind: "payment", title: "Payment complete", message: `${order.tableLabel || "Takeaway"} · Check #${order.checkNumber ?? ""} settled`, orderId, tableId: order.tableId, key: `payment:${orderId}` });
+      return deducted;
+    });
+
+    audit(
+      actor,
+      "pos.checkout",
+      "order",
       orderId,
-    ).map((row) => ({
-      id: row.id,
-      method: row.method as TenderMethod,
-      amount: row.amount,
-      tip: row.tip,
-      label: row.label,
-      status: row.status,
-      createdAt: row.created_at,
-    })),
-    stockMovements: movements.rows,
-    closedAt: stamp,
-    receipt: buildReceipt(order, pricing, tenders, settings.receiptFooter, tipTotal),
-  };
+      `check ${order.checkNumber ?? ""} closed for Rs ${((pricing.total + tipTotal) / 100).toFixed(2)} via ${tenders.map((tender) => tender.method).join("+")}${input.force ? `; manager override: ${String(input.note).trim().slice(0, 280)}` : ""}`,
+    );
+
+    // Counter payments must reach the same table-scoped live channel as QR pay.
+    const event = { orderId, tableId: order.tableId, sessionId: order.sessionId };
+    emitEvent("payment.updated", event);
+    emitEvent("order.updated", event);
+    emitEvent("floor.updated", event);
+    emitEvent("session.updated", event);
+
+    return {
+      orderId,
+      checkNumber: order.checkNumber,
+      tableLabel: order.tableLabel,
+      subtotal: pricing.subtotal,
+      discount: pricing.discount,
+      vat: pricing.vat,
+      serviceCharge: pricing.serviceCharge,
+      tip: tipTotal,
+      total: pricing.total,
+      grandTotal: pricing.total + tipTotal,
+      changeDue: summary.changeDue,
+      tenders: all<{ id: string; method: string; amount: number; tip: number; label: string; status: string; created_at: string }>(
+        "SELECT * FROM payments WHERE order_id = ? ORDER BY created_at",
+        orderId,
+      ).map((row) => ({
+        id: row.id,
+        method: row.method as TenderMethod,
+        paymentCategory: paymentCategory(row.method),
+        amount: row.amount,
+        tip: row.tip,
+        label: row.label,
+        status: row.status,
+        createdAt: row.created_at,
+      })),
+      stockMovements: movements.rows,
+      closedAt: stamp,
+      receipt: buildReceipt(order, pricing, [...previousPayments.map(payment=>({...payment,authCode:payment.authCode??undefined,last4:payment.last4??undefined})),...tenders], settings.receiptFooter, tipTotal),
+    };
+  });
 }
 
 export function buildReceipt(
@@ -293,6 +323,7 @@ function rs(paisa: number): string {
 export function tenderLabel(method: string): string {
   const labels: Record<string, string> = {
     cash: "Cash",
+    bank: "Bank / Online",
     card: "Card",
     esewa: "eSewa",
     khalti: "Khalti",
@@ -304,8 +335,10 @@ export function tenderLabel(method: string): string {
 }
 
 function normalizeMethod(method: string): TenderMethod {
-  const allowed = ["cash", "card", "gift_card", "wallet", "esewa", "khalti", "comp"] as const;
-  return (allowed as readonly string[]).includes(method) ? (method as TenderMethod) : "cash";
+    if (["qr","online","bank_transfer"].includes(method)) return "bank";
+    const allowed = ["cash", "bank", "card", "gift_card", "wallet", "esewa", "khalti", "comp"] as const;
+  if (!(allowed as readonly string[]).includes(method)) throw badRequest("Unknown payment method");
+  return method as TenderMethod;
 }
 
 /** Forward a store-and-forward authorisation once connectivity is restored. */
@@ -349,6 +382,7 @@ export { getOrder, notFound };
  * compliant acquirer app can read it.
  */
 export async function paymentQr(orderId: string): Promise<{ payload: string; dataUrl: string; due: number }> {
+  if (!isDemoMode()) throw badRequest("Payment QR collection is not configured. Use your payment provider's merchant QR and verify funds before recording a wallet payment.");
   const order = requireOrder(orderId);
   const settings = getSettings();
   const paid = order.tenders.reduce((total, tender) => total + Math.max(0, tender.amount), 0);

@@ -19,6 +19,7 @@ export function NeedSomethingModal({
   tableLabel,
   currentGuest,
   activeRequests,
+  fulfilledRequests = [],
   onRequested,
 }: {
   open: boolean;
@@ -27,6 +28,7 @@ export function NeedSomethingModal({
   tableLabel: string;
   currentGuest: TableGuest | null;
   activeRequests: ServiceRequestInfo[];
+  fulfilledRequests?: ServiceRequestInfo[];
   onRequested: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -84,9 +86,10 @@ export function NeedSomethingModal({
           ))}
         </div>
 
+        {fulfilledRequests.length > 0 && <div className="mt-4 w-full space-y-2 text-left"><p className="label">Delivered</p>{fulfilledRequests.map(request => <p key={request.id} className="rounded-lg border border-rule bg-paper p-2 text-xs"><b>{request.fulfilledQuantity} × {request.servedItemName ?? "Drinking water"}</b> · Served{request.fulfillmentKind === "complimentary" ? " · Complimentary" : " · Added to your bill"}</p>)}</div>}
         {activeRequests.length > 0 && (
           <div className="mt-5 w-full space-y-2 border-t border-rule pt-4 text-left">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-ink-faint">Active requests</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-ink-faint">Active requests</p>
             {activeRequests.map((req) => {
               const sec = req.elapsedSeconds + tick;
               const mm = String(Math.floor(sec / 60)).padStart(2, "0");
@@ -98,7 +101,7 @@ export function NeedSomethingModal({
                 >
                   <div>
                     <p className="font-extrabold capitalize text-ink">{req.requestType.replace("_", " ")}</p>
-                    <p className="text-[11px] text-ink-soft">→ {req.assignedWaiterName} notified</p>
+                    <p className="text-xs text-ink-soft">→ {req.assignedWaiterName} notified</p>
                   </div>
                   <div className="flex items-center gap-2">
                     <Chip tone={req.status === "acknowledged" ? "ok" : "ember"}>

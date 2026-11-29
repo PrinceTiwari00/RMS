@@ -27,6 +27,8 @@ import {
 } from "@/lib/session";
 import { ensureDatabase } from "@/db/boot";
 import { withTenant } from "@/db/client";
+import { visitCookieName } from "@/server/table-visits";
+import { guestMutationAllowed } from "@/server/guest-origin";
 import "@/server/routes";
 
 export const runtime = "nodejs";
@@ -76,6 +78,11 @@ async function handle(request: NextRequest, context: RouteContext): Promise<Next
   const resolved = await context.params;
   const segments = (resolved?.path ?? []).filter(Boolean);
   const method = request.method.toUpperCase();
+  if (segments[0] === "guest" && MUTATING.has(method)) {
+    if (!guestMutationAllowed(request.headers, request.nextUrl)) {
+      return NextResponse.json({ error: "Use the table page to send this request" }, { status: 403 });
+    }
+  }
   const jar: CookieJar = { get: (name) => request.cookies.get(name) };
   const ip = clientIp(request);
 
@@ -206,9 +213,10 @@ async function handle(request: NextRequest, context: RouteContext): Promise<Next
 
   let result: DispatchResult;
   try {
-    result = await withTenant(tenantScope(tenant), () =>
-      dispatch({ method, segments, query: request.nextUrl.searchParams, body, user, ip }),
-    );
+    result = await withTenant(tenantScope(tenant), () => {
+      const guestCredential = segments[0] === "guest" && segments[1] ? jar.get(visitCookieName(segments[1]))?.value ?? null : null;
+      return dispatch({ method, segments, query: request.nextUrl.searchParams, body, user, ip, guestCredential });
+    });
   } catch (error) {
     return errorResponse(error);
   }
@@ -221,6 +229,7 @@ async function handle(request: NextRequest, context: RouteContext): Promise<Next
   // display pages opened in this browser land on the same restaurant.
   const adjustment = tenantCookie(tenant, jar);
   if (adjustment) result.response.cookies.set(adjustment.name, adjustment.value, adjustment.options);
+  if (segments[0] === "guest") result.response.headers.set("Cache-Control", "private, no-store");
   return result.response;
 }
 

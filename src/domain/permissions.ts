@@ -11,19 +11,17 @@ export const PERMISSIONS = {
   // Front of house
   "pos.open": "Open and edit tickets",
   "pos.send": "Send tickets to the kitchen",
+  "pos.serve": "Collect ready dishes and record service",
   "pos.fire": "Fire held courses",
   "pos.void": "Void items (audited)",
   "pos.discount": "Apply discounts (audited)",
   "pos.checkout": "Take payment and close a check",
   "pos.split": "Split checks",
-  "host.seat": "Seat parties and manage the floor plan",
-  "host.waitlist": "Manage the waitlist and reservations",
+  "host.seat": "Approve QR visits and manage table service",
 
   // Back of house
   "kds.view": "View kitchen display",
   "kds.ready": "Mark items ready",
-  "kds.bump": "Bump assembled tickets at expo",
-  "kds.prep": "View recipe and prep sheets",
 
   // Back office — configuration
   "admin.menu": "Edit the menu, categories and modifiers",
@@ -33,8 +31,6 @@ export const PERMISSIONS = {
 
   // Back office — inventory and supply chain
   "admin.inventory": "Manage inventory items and stock",
-  "admin.recipes": "Manage recipe costing / bill of materials",
-  "admin.purchasing": "Create, approve and receive purchase orders",
   "admin.waste": "Log waste and reconcile counts",
 
   // Back office — labour
@@ -55,16 +51,16 @@ export type Permission = keyof typeof PERMISSIONS;
 export const PERMISSION_GROUPS: { label: string; permissions: Permission[] }[] = [
   {
     label: "Front of house",
-    permissions: ["pos.open", "pos.send", "pos.fire", "pos.void", "pos.discount", "pos.checkout", "pos.split", "host.seat", "host.waitlist"],
+    permissions: ["pos.open", "pos.send", "pos.serve", "pos.fire", "pos.void", "pos.discount", "pos.checkout", "pos.split", "host.seat"],
   },
-  { label: "Back of house", permissions: ["kds.view", "kds.ready", "kds.bump", "kds.prep"] },
+  { label: "Back of house", permissions: ["kds.view", "kds.ready"] },
   {
     label: "Back office — configuration",
     permissions: ["admin.menu", "admin.floorplan", "admin.users", "admin.settings"],
   },
   {
     label: "Back office — inventory & supply chain",
-    permissions: ["admin.inventory", "admin.recipes", "admin.purchasing", "admin.waste"],
+    permissions: ["admin.inventory", "admin.waste"],
   },
   { label: "Back office — labour", permissions: ["admin.schedule", "admin.timeclock"] },
   { label: "Back office — reporting", permissions: ["reports.executive", "reports.pmix", "reports.zreport"] },
@@ -90,12 +86,12 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     permissions: [
       "pos.open",
       "pos.send",
+      "pos.serve",
       "pos.fire",
       "pos.checkout",
       "pos.split",
       "host.seat",
       "kds.view",
-      "kds.prep",
     ],
   },
   {
@@ -108,7 +104,7 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     name: "host",
     title: "Host / Hostess",
     hourlyRate: 20000,
-    permissions: ["host.seat", "host.waitlist", "pos.open", "kds.view"],
+    permissions: ["host.seat", "pos.open", "kds.view"],
   },
   {
     name: "shift_lead",
@@ -117,17 +113,15 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     permissions: [
       "pos.open",
       "pos.send",
+      "pos.serve",
       "pos.fire",
       "pos.void",
       "pos.discount",
       "pos.checkout",
       "pos.split",
       "host.seat",
-      "host.waitlist",
       "kds.view",
       "kds.ready",
-      "kds.bump",
-      "kds.prep",
       "admin.timeclock",
       "reports.zreport",
     ],
@@ -136,19 +130,19 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     name: "cook",
     title: "Line Cook",
     hourlyRate: 21000,
-    permissions: ["kds.view", "kds.ready", "kds.prep"],
+    permissions: ["kds.view", "kds.ready"],
   },
   {
     name: "expo",
     title: "Expeditor",
     hourlyRate: 26000,
-    permissions: ["kds.view", "kds.ready", "kds.bump", "kds.prep", "pos.fire"],
+    permissions: ["kds.view", "kds.ready", "pos.fire"],
   },
   {
     name: "bartender",
     title: "Bartender",
     hourlyRate: 23000,
-    permissions: ["kds.view", "kds.ready", "pos.open", "pos.send", "pos.checkout"],
+    permissions: ["kds.view", "kds.ready", "pos.open", "pos.send", "pos.serve", "pos.checkout"],
   },
 ];
 
@@ -169,6 +163,20 @@ export function can(permissions: Iterable<string>, permission: Permission): bool
   return set.has(permission) || set.has("*");
 }
 
+/** One landing policy for fresh sign-ins and direct visits to the application. */
+export function landingFor(permissions: Iterable<string>): string {
+  const granted = new Set(permissions);
+  if (can(granted, "reports.executive") || can(granted, "reports.zreport")) return "/overview";
+  const destinations: [string, Permission][] = [
+    ["/pos", "pos.open"], ["/service", "pos.serve"], ["/floor", "host.seat"],
+    ["/kitchen", "kds.view"],
+    ["/admin/menu", "admin.menu"], ["/admin/inventory", "admin.inventory"],
+    ["/admin/schedule", "admin.schedule"], ["/admin/settings", "admin.settings"],
+    ["/cfd", "guest.cfd"],
+  ];
+  return destinations.find(([, permission]) => can(granted, permission))?.[0] ?? "/login";
+}
+
 /** Nav visibility: which workspace sections a role can see at all. */
 export function workspaceFor(permissions: Iterable<string>): {
   foh: boolean;
@@ -178,8 +186,8 @@ export function workspaceFor(permissions: Iterable<string>): {
 } {
   const has = (list: Permission[]) => list.some((permission) => can(permissions, permission));
   return {
-    foh: has(["pos.open", "pos.checkout", "host.seat", "host.waitlist"]),
-    boh: has(["kds.view", "kds.ready", "kds.bump"]),
+    foh: has(["pos.open", "pos.checkout", "host.seat"]),
+    boh: has(["kds.view", "kds.ready"]),
     admin: has([
       "admin.menu",
       "admin.inventory",

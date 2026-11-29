@@ -1,4 +1,5 @@
 "use client";
+import { PageLoadError } from "@/components/PageLoadError";
 
 /**
  * Screen 17 — Floor Plan Builder.
@@ -20,6 +21,7 @@ import { Button, Card, Chip, Empty, Field, Icon, Modal, TextInput, Toggle, toast
 import { formatMoneyShort } from "@/domain/money";
 import { elapsedLabel } from "@/domain/time";
 import { SHAPES, TABLE_STATUS_COLOR, TABLE_STATUS_LABEL } from "@/domain/tables";
+import { canvasGeometry, storedGeometry, FLOOR_WIDTH, FLOOR_HEIGHT } from "@/domain/floor-layout";
 import type { Section, TableSnapshot } from "@/types";
 
 interface FloorResponse {
@@ -31,8 +33,8 @@ interface FloorResponse {
   statuses: string[];
 }
 
-const CANVAS_W = 1240;
-const CANVAS_H = 820;
+const CANVAS_W = FLOOR_WIDTH;
+const CANVAS_H = FLOOR_HEIGHT;
 const MIN_W = 56;
 const MIN_H = 44;
 const GRID = 8;
@@ -54,14 +56,19 @@ export default function FloorPlanPage() {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [creatingSection, setCreatingSection] = useState(false);
+  const [editingSection, setEditingSection] = useState<Section | null>(null);
+  const [creatingTable, setCreatingTable] = useState(false);
+  const [deletingSection, setDeletingSection] = useState<Section | null>(null);
+  const [sectionError, setSectionError] = useState("");
+  const sectionBusy = useRef(false);
 
-  const { data, reload } = usePoll<FloorResponse>("floor", { interval: 30000 });
+  const { data, error, reload } = usePoll<FloorResponse>("floor", { interval: 30000 });
   const tables = data?.tables ?? [];
   const sections = data?.sections ?? [];
 
   /** Working copy of geometry; the server's copy stays authoritative until saved. */
   const geometry = useCallback(
-    (table: TableSnapshot) => layout[table.id] ?? { x: table.x, y: table.y, w: table.w, h: table.h, rotation: table.rotation },
+    (table: TableSnapshot) => layout[table.id] ?? canvasGeometry(table),
     [layout],
   );
 
@@ -69,7 +76,7 @@ export default function FloorPlanPage() {
     (id: string, next: Partial<{ x: number; y: number; w: number; h: number; rotation: number }>) => {
       setLayout((current) => {
         const base = tables.find((entry) => entry.id === id);
-        const prior = current[id] ?? (base ? { x: base.x, y: base.y, w: base.w, h: base.h, rotation: base.rotation } : null);
+        const prior = current[id] ?? (base ? canvasGeometry(base) : null);
         if (!prior) return current;
         return { ...current, [id]: { ...prior, ...next } };
       });
@@ -87,7 +94,7 @@ export default function FloorPlanPage() {
     setBusy(true);
     try {
       const response = await api.put<FloorResponse>("floor/layout", {
-        tables: tables.map((table) => {
+        tables: tables.filter(table => layout[table.id]).map((table) => {
           const geo = geometry(table);
           return {
             id: table.id,
@@ -95,11 +102,7 @@ export default function FloorPlanPage() {
             sectionId: table.sectionId,
             capacity: table.capacity,
             shape: table.shape,
-            x: Math.round(geo.x),
-            y: Math.round(geo.y),
-            w: Math.round(geo.w),
-            h: Math.round(geo.h),
-            rotation: Math.round(geo.rotation),
+            ...storedGeometry(geo),
           };
         }),
       });
@@ -112,9 +115,11 @@ export default function FloorPlanPage() {
     } finally {
       setBusy(false);
     }
-  }, [tables, geometry, reload]);
+  }, [tables, geometry, layout, reload]);
 
   const selectedTable = tables.find((entry) => entry.id === selected) ?? null;
+
+  if (error) return <PageLoadError error={error} onRetry={reload} />;
 
   if (!data) {
     return (
@@ -131,7 +136,7 @@ export default function FloorPlanPage() {
       <div className="flex flex-wrap items-center gap-3">
         <div>
           <h1 className="text-[19px] font-extrabold text-ink">Floor Plan</h1>
-          <p className="text-[12px] text-ink-faint">
+          <p className="text-xs text-ink-faint">
             Drag, resize and rotate tables — the geometry here is what the host stand and the POS read.
           </p>
         </div>
@@ -159,34 +164,34 @@ export default function FloorPlanPage() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Tables</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Tables</p>
           <p className="tnum mt-1 text-2xl font-black text-ink">{stats.total}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">{stats.seats} seats in total</p>
+          <p className="mt-0.5 text-xs text-ink-faint">{stats.seats} seats in total</p>
         </Card>
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Occupied</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Occupied</p>
           <p className="tnum mt-1 text-2xl font-black text-ink">{stats.occupied}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">{stats.guests} guests seated</p>
+          <p className="mt-0.5 text-xs text-ink-faint">{stats.guests} guests seated</p>
         </Card>
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Available</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Available</p>
           <p className="tnum mt-1 text-2xl font-black text-ok">{stats.byStatus.available ?? 0}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">Empty and clean</p>
+          <p className="mt-0.5 text-xs text-ink-faint">Empty and clean</p>
         </Card>
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Ordered</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Ordered</p>
           <p className="tnum mt-1 text-2xl font-black text-warn">{stats.byStatus.ordered ?? 0}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">Ticket open on the table</p>
+          <p className="mt-0.5 text-xs text-ink-faint">Ticket open on the table</p>
         </Card>
         <Card accent="var(--color-late)">
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Dirty</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Dirty</p>
           <p className="tnum mt-1 text-2xl font-black text-late">{stats.dirty}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">Needs clearing before it can be seated</p>
+          <p className="mt-0.5 text-xs text-ink-faint">Needs clearing before it can be seated</p>
         </Card>
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Sections</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Sections</p>
           <p className="tnum mt-1 text-2xl font-black text-ink">{sections.length}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">{sections.filter((section) => section.sortOrder > 0).length} after the first</p>
+          <p className="mt-0.5 text-xs text-ink-faint">{sections.filter((section) => section.sortOrder > 0).length} after the first</p>
         </Card>
       </div>
 
@@ -195,13 +200,13 @@ export default function FloorPlanPage() {
         <Card pad={false} accent="var(--color-rule)">
           <div className="flex items-center gap-3 border-b border-rule px-3 py-2.5">
             <Icon name="floor" className="size-4 text-ink-faint" />
-            <span className="text-[12px] font-bold text-ink-soft">
+            <span className="text-xs font-bold text-ink-soft">
               {CANVAS_W} × {CANVAS_H}
               {dirty ? " · unsaved edits" : " · saved"}
             </span>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               {data.statuses.map((status) => (
-                <span key={status} className="flex items-center gap-1 text-[10px] font-bold capitalize text-ink-faint">
+                <span key={status} className="flex items-center gap-1 text-caption font-bold capitalize text-ink-faint">
                   <span className="size-2.5 rounded-full" style={{ background: TABLE_STATUS_COLOR[status as keyof typeof TABLE_STATUS_COLOR] }} />
                   {TABLE_STATUS_LABEL[status as keyof typeof TABLE_STATUS_LABEL]}
                   {stats.byStatus[status] ?? 0}
@@ -210,7 +215,7 @@ export default function FloorPlanPage() {
             </div>
           </div>
 
-          <div className="scroll-x">
+          <div className="max-h-[70dvh] overflow-auto overscroll-contain" aria-label="Scrollable floor plan workspace" tabIndex={0}>
             <div
               className="relative bg-[repeating-linear-gradient(to_right,var(--color-paper-sunken)_0_1px,transparent_1px_40px),repeating-linear-gradient(to_bottom,var(--color-paper-sunken)_0_1px,transparent_1px_40px)] bg-paper"
               style={{ width: CANVAS_W, height: CANVAS_H }}
@@ -238,7 +243,7 @@ export default function FloorPlanPage() {
                     }}
                   >
                     <span
-                      className="absolute -top-6 left-2 rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white"
+                      className="absolute -top-6 left-2 rounded-full px-2 py-0.5 text-caption font-black uppercase tracking-wider text-white"
                       style={{ background: section.color }}
                     >
                       {section.name} · {zoneTables.length}
@@ -274,7 +279,7 @@ export default function FloorPlanPage() {
           </div>
 
           {!canEdit && (
-            <p className="border-t border-rule px-3 py-2 text-[11px] text-ink-faint">
+            <p className="border-t border-rule px-3 py-2 text-xs text-ink-faint">
               Read-only — you do not hold admin.floorplan.
             </p>
           )}
@@ -301,7 +306,7 @@ export default function FloorPlanPage() {
               </div>
 
               {selectedTable.orderId && (
-                <p className="mt-2 rounded-lg bg-paper-sunken px-2.5 py-1.5 text-[11px] text-ink-soft">
+                <p className="mt-2 rounded-lg bg-paper-sunken px-2.5 py-1.5 text-xs text-ink-soft">
                   <span className="font-bold">Live ticket · {formatMoneyShort(selectedTable.totalPaisa)}</span> ·{" "}
                   {selectedTable.checkNumber ? `check #${selectedTable.checkNumber}` : "not yet billed"} ·{" "}
                   {selectedTable.oldestItemMinutes > 0
@@ -311,19 +316,17 @@ export default function FloorPlanPage() {
               )}
 
               {selectedTable.seatedAt && (
-                <p className="mt-1 text-[11px] text-ink-faint">Seated {elapsedLabel(selectedTable.seatedAt)} ago</p>
+                <p className="mt-1 text-xs text-ink-faint">Seated {elapsedLabel(selectedTable.seatedAt)} ago</p>
               )}
 
               <div className="mt-3 flex flex-col gap-2">
-                <Toggle
-                  checked={Boolean(selectedTable.sectionId)}
-                  onChange={(value) => selectedTable.sectionId && void moveSection(selectedTable, value ? selectedTable.sectionId : null)}
-                  label="Has a section"
-                  disabled={!canEdit}
-                />
+                <Field label="Section"><select className="field" value={selectedTable.sectionId ?? ""} disabled={!canEdit || busy} onChange={event => void moveSection(selectedTable, event.target.value || null)}>
+                  <option value="" disabled>Choose a section</option>
+                  {sections.map(section => <option key={section.id} value={section.id}>{section.name}</option>)}
+                </select></Field>
               </div>
 
-              <dl className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
+              <dl className="mt-3 grid grid-cols-2 gap-1.5 text-xs">
                 <Metric label="Position" value={`${Math.round(geometry(selectedTable).x)}, ${Math.round(geometry(selectedTable).y)}`} />
                 <Metric label="Size" value={`${Math.round(geometry(selectedTable).w)} × ${Math.round(geometry(selectedTable).h)}`} />
                 <Metric label="Rotation" value={`${Math.round(geometry(selectedTable).rotation)}°`} />
@@ -376,26 +379,7 @@ export default function FloorPlanPage() {
                   variant="soft"
                   className="mt-2"
                   size="sm"
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      const nextLabel = `T${tables.length + 1}`;
-                      await api.post("floor/tables", {
-                        label: nextLabel,
-                        sectionId: sections[0]?.id ?? null,
-                        capacity: 4,
-                        shape: "round",
-                        x: 120 + (tables.length % 6) * 200,
-                        y: 140 + Math.floor(tables.length / 6) * 160,
-                      });
-                      toast(`${nextLabel} added`, "ok");
-                      await reload();
-                    } catch (error) {
-                      toast(errorMessage(error), "late");
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
+                  onClick={() => setCreatingTable(true)}
                 >
                   <Icon name="plus" className="size-3.5" />
                   Add a table
@@ -409,10 +393,12 @@ export default function FloorPlanPage() {
               {sections.map((section) => (
                 <li key={section.id} className="flex items-center gap-2 rounded-lg border border-rule bg-paper px-2.5 py-1.5">
                   <span className="size-2.5 shrink-0 rounded-full" style={{ background: section.color }} aria-hidden="true" />
-                  <span className="flex-1 truncate text-[12px] font-bold text-ink">{section.name}</span>
-                  <span className="tnum text-[11px] text-ink-faint">
+                  <span className="flex-1 truncate text-xs font-bold text-ink">{section.name}</span>
+                  <span className="tnum text-xs text-ink-faint">
                     {tables.filter((entry) => entry.sectionId === section.id).length} tables
                   </span>
+                  {canEdit && <Button size="sm" variant="ghost" aria-label={`Delete section ${section.name}`} onClick={() => { setDeletingSection(section); setSectionError(""); }}>Delete</Button>}
+                  {canEdit && <Button size="sm" variant="ghost" aria-label={`Rename section ${section.name}`} onClick={() => setEditingSection(section)}>Edit</Button>}
                 </li>
               ))}
             </ul>
@@ -424,17 +410,17 @@ export default function FloorPlanPage() {
                 .filter((entry) => entry.status !== "available")
                 .slice(0, 8)
                 .map((entry) => (
-                  <li key={entry.id} className="flex items-center gap-2 text-[12px]">
+                  <li key={entry.id} className="flex items-center gap-2 text-xs">
                     <span className="min-w-0 flex-1 truncate font-bold text-ink">{entry.label}</span>
-                    <span className="text-[11px] text-ink-faint">{TABLE_STATUS_LABEL[entry.status as keyof typeof TABLE_STATUS_LABEL]}</span>
-                    <span className="tnum shrink-0 text-[11px] font-semibold text-ink-soft">
+                    <span className="text-xs text-ink-faint">{TABLE_STATUS_LABEL[entry.status as keyof typeof TABLE_STATUS_LABEL]}</span>
+                    <span className="tnum shrink-0 text-xs font-semibold text-ink-soft">
                       {entry.guests > 0 ? `${entry.guests}p` : ""}
                       {entry.totalPaisa > 0 ? ` · ${formatMoneyShort(entry.totalPaisa)}` : ""}
                     </span>
                   </li>
                 ))}
               {tables.filter((entry) => entry.status !== "available").length === 0 && (
-                <li className="text-[12px] text-ink-faint">The floor is clear — every table is available.</li>
+                <li className="text-xs text-ink-faint">The floor is clear — every table is available.</li>
               )}
             </ul>
           </Card>
@@ -450,6 +436,19 @@ export default function FloorPlanPage() {
           }}
         />
       )}
+      {creatingTable && <AddTableModal sections={sections} onClose={() => setCreatingTable(false)} onCreateSection={() => { setCreatingTable(false); setCreatingSection(true); }} onSaved={() => { setCreatingTable(false); void reload(); }} />}
+      {editingSection && <SectionEditor section={editingSection} onClose={() => setEditingSection(null)} onSaved={() => { setEditingSection(null); void reload(); }} />}
+      <Modal open={Boolean(deletingSection)} onClose={() => { if (!sectionBusy.current) setDeletingSection(null); }} title={`Delete section ${deletingSection?.name ?? ""}?`}>
+        <p className="text-sm text-ink-soft">Only an empty section can be deleted. Move its tables to another section first. Orders and table history are preserved.</p>
+        {sectionError && <p role="alert" className="mt-3 text-sm text-late">{sectionError}</p>}
+        <div className="mt-4 flex flex-wrap justify-end gap-2"><Button disabled={busy} variant="ghost" onClick={() => setDeletingSection(null)}>Cancel</Button><Button variant="danger" disabled={busy} onClick={async () => {
+          if (!deletingSection || sectionBusy.current) return;
+          sectionBusy.current = true; setBusy(true);
+          try { await api.del(`floor/sections/${deletingSection.id}`); toast(`${deletingSection.name} deleted`, "ok"); setDeletingSection(null); await reload(); }
+          catch (caught) { setSectionError(errorMessage(caught)); }
+          finally { sectionBusy.current = false; setBusy(false); }
+        }}>Delete Section</Button></div>
+      </Modal>
     </div>
   );
 
@@ -462,6 +461,31 @@ export default function FloorPlanPage() {
       toast(errorMessage(error), "late");
     }
   }
+}
+
+function AddTableModal({ sections, onClose, onSaved, onCreateSection }: { sections: Section[]; onClose: () => void; onSaved: () => void; onCreateSection: () => void }) {
+  const [label, setLabel] = useState("");
+  const [sectionId, setSectionId] = useState("");
+  const [capacity, setCapacity] = useState("4");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const submitting = useRef(false);
+  return <Modal open onClose={() => { if (!submitting.current) onClose(); }} title="Add Table">
+    {!sections.length ? <div className="space-y-4"><p>Create a section before adding a table.</p><Button variant="primary" onClick={onCreateSection}>Create Section</Button></div> : <form className="space-y-4" onSubmit={async event => {
+      event.preventDefault(); if (submitting.current) return;
+      if (!label.trim() || !sectionId || !Number.isSafeInteger(Number(capacity)) || Number(capacity) < 1 || Number(capacity) > 100) { setError("Enter a table label, choose a section and enter a capacity from 1 to 100."); return; }
+      submitting.current = true; setBusy(true); setError("");
+      try { await api.post("floor/tables", { label: label.trim(), sectionId, capacity: Number(capacity), shape: "round", x: 6, y: 8, w: 11, h: 15 }); toast(`${label.trim()} added`, "ok"); onSaved(); }
+      catch (caught) { setError(errorMessage(caught)); }
+      finally { submitting.current = false; setBusy(false); }
+    }}>
+      <Field label="Table label"><TextInput value={label} onChange={setLabel} maxLength={80} autoFocus disabled={busy} /></Field>
+      <Field label="Section"><select className="field" required value={sectionId} disabled={busy} onChange={event => setSectionId(event.target.value)}><option value="" disabled>Choose a section</option>{sections.map(section => <option key={section.id} value={section.id}>{section.name}</option>)}</select></Field>
+      <Field label="Capacity"><TextInput value={capacity} onChange={setCapacity} type="number" min="1" step="1" disabled={busy} /></Field>
+      {error && <p role="alert" className="text-sm text-late">{error}</p>}
+      <div className="flex justify-end gap-2"><Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? "Saving…" : "Save Table"}</Button></div>
+    </form>}
+  </Modal>;
 }
 
 /** Minutes since a stamp as a compact duration — `elapsedLabel` wants a stamp. */
@@ -599,14 +623,14 @@ function TableCard({
         }}
       >
         <span aria-hidden="true">{SHAPE_ICON[table.shape] ?? "⬤"}</span>
-        <span className="tnum text-[13px] font-black leading-tight">{table.label}</span>
-        <span className="tnum text-[10px] font-bold leading-tight text-ink-faint">{table.capacity}p</span>
+        <span className="tnum text-sm font-black leading-tight">{table.label}</span>
+        <span className="tnum text-caption font-bold leading-tight text-ink-faint">{table.capacity}p</span>
         {table.guests > 0 && (
-          <span className="mt-0.5 rounded-full bg-white/85 px-1.5 py-0.5 tnum text-[10px] font-black">
+          <span className="mt-0.5 rounded-full bg-white/85 px-1.5 py-0.5 tnum text-caption font-black">
             {table.guests}
           </span>
         )}
-        {table.totalPaisa > 0 && <span className="tnum text-[9px] font-bold leading-tight text-ink-faint">{formatMoneyShort(table.totalPaisa)}</span>}
+        {table.totalPaisa > 0 && <span className="tnum text-caption font-bold leading-tight text-ink-faint">{formatMoneyShort(table.totalPaisa)}</span>}
       </div>
 
       {canEdit && (
@@ -622,10 +646,11 @@ function TableCard({
   );
 }
 
-function SectionEditor({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
-  const [name, setName] = useState("");
-  const [color, setColor] = useState("#c2542f");
+function SectionEditor({ section, onClose, onSaved }: { section?: Section; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState(section?.name ?? "");
+  const [color, setColor] = useState(section?.color ?? "#c2542f");
   const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
 
   const palette = useMemo(() => {
     const base = ["#c2542f", "#3d6ea8", "#3f8f5f", "#8a5aa8", "#c98a1e", "#6b7280", "#0f766e", "#9f1239"];
@@ -635,30 +660,33 @@ function SectionEditor({ onClose, onSaved }: { onClose: () => void; onSaved: () 
   return (
     <Modal
       open
-      onClose={onClose}
-      title="New section"
+      onClose={() => { if (!saving.current) onClose(); }}
+      title={section ? "Edit section" : "New section"}
       subtitle="Sections group tables on the plan and colour them on the POS. Deleting a section works only once it is empty."
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
           <Button
             variant="primary"
             disabled={busy || !name.trim()}
             onClick={async () => {
+              if (saving.current) return;
+              saving.current = true;
               setBusy(true);
               try {
-                await api.post("floor/sections", { name: name.trim(), color });
-                toast(`${name.trim()} added`, "ok");
+                if (section) await api.patch(`floor/sections/${section.id}`, { name: name.trim(), color });
+                else await api.post("floor/sections", { name: name.trim(), color });
+                toast(`${name.trim()} ${section ? "updated" : "added"}`, "ok");
                 onSaved();
               } catch (error) {
                 toast(errorMessage(error), "late");
                 setBusy(false);
-              }
+              } finally { saving.current = false; }
             }}
           >
-            Create section
+            {section ? "Save section" : "Create section"}
           </Button>
         </>
       }
@@ -685,12 +713,12 @@ function SectionEditor({ onClose, onSaved }: { onClose: () => void; onSaved: () 
           className="rounded-xl border border-rule bg-paper px-3 py-2"
           style={{ borderColor: color }}
         >
-          <p className="text-[12px] font-bold text-ink">Preview</p>
+          <p className="text-xs font-bold text-ink">Preview</p>
           <div className="mt-1.5 flex gap-2">
-            <span className="grid size-10 place-items-center rounded-lg border-2 text-[12px] font-black" style={{ borderColor: color }}>
+            <span className="grid size-10 place-items-center rounded-lg border-2 text-xs font-black" style={{ borderColor: color }}>
               T1
             </span>
-            <span className="grid size-10 place-items-center rounded-lg border-2 text-[12px] font-black" style={{ borderColor: color }}>
+            <span className="grid size-10 place-items-center rounded-lg border-2 text-xs font-black" style={{ borderColor: color }}>
               T2
             </span>
           </div>

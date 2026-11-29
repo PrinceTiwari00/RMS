@@ -143,8 +143,8 @@ CREATE TABLE IF NOT EXISTS tables (
   section_id TEXT REFERENCES sections(id),
   capacity   INTEGER NOT NULL DEFAULT 4,
   shape      TEXT NOT NULL DEFAULT 'round',    -- round | square | rect | booth | bar
-  x          REAL NOT NULL DEFAULT 0,          -- percentage of canvas width  (0..100)
-  y          REAL NOT NULL DEFAULT 0,          -- percentage of canvas height (0..100)
+  x          REAL NOT NULL DEFAULT 0,          -- percentage of canvas width (0..100)
+  y          REAL NOT NULL DEFAULT 0,
   w          REAL NOT NULL DEFAULT 12,
   h          REAL NOT NULL DEFAULT 12,
   rotation   REAL NOT NULL DEFAULT 0,
@@ -207,10 +207,35 @@ CREATE TABLE IF NOT EXISTS order_items (
   created_at     TEXT NOT NULL DEFAULT (datetime('now')),
   sent_at        TEXT,
   ready_at       TEXT,
-  bumped_at      TEXT
+  bumped_at      TEXT,
+  picked_up_at   TEXT,
+  picked_up_by   TEXT,
+  served_at      TEXT,
+  served_by      TEXT,
+  stock_item_id TEXT,
+  stock_units_per_sale INTEGER NOT NULL DEFAULT 1,
+  stock_deducted INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_station ON order_items(station, kds_status);
+
+CREATE TABLE IF NOT EXISTS kitchen_preparations (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  batch_number INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'received' CHECK(status IN ('received','cooking','ready')),
+  revision INTEGER NOT NULL DEFAULT 0,
+  content_key TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  started_at TEXT,
+  ready_at TEXT,
+  UNIQUE(order_id,batch_number)
+);
+CREATE TABLE IF NOT EXISTS kitchen_preparation_items (
+  order_item_id TEXT PRIMARY KEY REFERENCES order_items(id) ON DELETE CASCADE,
+  preparation_id TEXT NOT NULL REFERENCES kitchen_preparations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_kitchen_preparation_items ON kitchen_preparation_items(preparation_id);
 
 CREATE TABLE IF NOT EXISTS order_item_modifiers (
   id            TEXT PRIMARY KEY,
@@ -251,7 +276,8 @@ CREATE INDEX IF NOT EXISTS idx_voids_bdate ON voids(business_date);
 CREATE TABLE IF NOT EXISTS payments (
   id            TEXT PRIMARY KEY,
   order_id      TEXT REFERENCES orders(id) ON DELETE SET NULL,
-  method        TEXT NOT NULL DEFAULT 'cash',   -- cash|card|gift_card|wallet|esewa|khalti|comp
+  method        TEXT NOT NULL DEFAULT 'cash',   -- cash|bank; historical provider/settlement identifiers retained
+  payment_category TEXT CHECK(payment_category IN ('cash','bank')),
   amount        INTEGER NOT NULL DEFAULT 0,     -- tendered paisa
   tip           INTEGER NOT NULL DEFAULT 0,
   status        TEXT NOT NULL DEFAULT 'captured', -- authorized|captured|stored|refunded
@@ -264,6 +290,37 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 CREATE INDEX IF NOT EXISTS idx_payments_bdate ON payments(business_date);
 CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id);
+
+CREATE TABLE IF NOT EXISTS order_requests (
+  scope TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  result TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (scope, request_id)
+);
+
+-- Manual money movements supplement, rather than duplicate, POS receipts.
+CREATE TABLE IF NOT EXISTS day_book_entries (
+  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  request_id TEXT NOT NULL UNIQUE,
+  business_date TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('income','expense')),
+  amount INTEGER NOT NULL CHECK(amount > 0),
+  category TEXT NOT NULL,
+  method TEXT NOT NULL,
+  description TEXT NOT NULL,
+  party TEXT NOT NULL DEFAULT '',
+  reference TEXT NOT NULL DEFAULT '',
+  created_by TEXT REFERENCES employees(id) ON DELETE SET NULL,
+  created_by_name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  voided_at TEXT,
+  voided_by TEXT,
+  void_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_day_book_date ON day_book_entries(business_date,created_at);
 
 -- =========================================================== HOST / WAITLIST
 CREATE TABLE IF NOT EXISTS waitlist_parties (
@@ -340,7 +397,16 @@ CREATE TABLE IF NOT EXISTS inventory_items (
   pack_size           REAL NOT NULL DEFAULT 1,      -- base units per purchase pack
   low_stock_threshold REAL NOT NULL DEFAULT 0,
   vendor_id           TEXT REFERENCES vendors(id),
-  is_active           INTEGER NOT NULL DEFAULT 1
+  is_active           INTEGER NOT NULL DEFAULT 1,
+  tracking_mode       TEXT NOT NULL DEFAULT 'legacy',
+  sale_mode           TEXT NOT NULL DEFAULT 'both' CHECK(sale_mode IN ('piece','packed','both')),
+  created_at          TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS menu_stock_links (
+  menu_item_id TEXT PRIMARY KEY REFERENCES menu_items(id) ON DELETE CASCADE,
+  inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id),
+  units_per_sale INTEGER NOT NULL CHECK(units_per_sale > 0),
+  sale_unit TEXT NOT NULL DEFAULT 'piece'
 );
 CREATE INDEX IF NOT EXISTS idx_inventory_vendor ON inventory_items(vendor_id);
 
@@ -369,6 +435,29 @@ CREATE TABLE IF NOT EXISTS inventory_transactions (
 );
 CREATE INDEX IF NOT EXISTS idx_inv_tx_item ON inventory_transactions(inventory_item_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS inventory_adjustments (
+  id TEXT PRIMARY KEY,
+  inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id),
+  item_name TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  previous_quantity INTEGER NOT NULL CHECK(previous_quantity>=0),
+  new_quantity INTEGER NOT NULL CHECK(new_quantity>=0),
+  difference INTEGER NOT NULL CHECK(difference=new_quantity-previous_quantity),
+  unit TEXT NOT NULL CHECK(unit='pieces'),
+  entered_quantity INTEGER NOT NULL CHECK(entered_quantity>=0),
+  sale_unit TEXT NOT NULL CHECK(sale_unit IN ('piece','packet')),
+  pack_size_snapshot INTEGER NOT NULL CHECK(pack_size_snapshot>0),
+  previous_stock INTEGER NOT NULL CHECK(previous_stock>=0),
+  new_stock INTEGER NOT NULL CHECK(new_stock>=0),
+  reserved_pieces INTEGER NOT NULL CHECK(reserved_pieces>=0),
+  reason TEXT NOT NULL CHECK(length(trim(reason))>0),
+  actor_id TEXT NOT NULL,
+  actor_name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  audit_id TEXT NOT NULL UNIQUE REFERENCES audit_log(id)
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_adjustments_created ON inventory_adjustments(created_at DESC);
+
 CREATE TABLE IF NOT EXISTS waste_log (
   id                TEXT PRIMARY KEY,
   inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
@@ -377,9 +466,17 @@ CREATE TABLE IF NOT EXISTS waste_log (
   notes             TEXT NOT NULL DEFAULT '',
   logged_by         TEXT NOT NULL DEFAULT '',
   created_at        TEXT NOT NULL DEFAULT (datetime('now')),
-  business_date     TEXT
+  business_date     TEXT,
+  item_name_snapshot TEXT,
+  sku_snapshot      TEXT,
+  unit_snapshot     TEXT,
+  entered_quantity  REAL,
+  sale_unit         TEXT CHECK(sale_unit IN ('piece','packet')),
+  pack_size_snapshot INTEGER,
+  logged_by_id      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_waste_bdate ON waste_log(business_date);
+CREATE INDEX IF NOT EXISTS idx_waste_created ON waste_log(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS inventory_counts (
   id                TEXT PRIMARY KEY,
@@ -414,7 +511,8 @@ CREATE TABLE IF NOT EXISTS po_items (
   po_id             TEXT NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
   inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id),
   quantity_packs    REAL NOT NULL DEFAULT 1,
-  unit_price        INTEGER NOT NULL DEFAULT 0
+  unit_price        INTEGER NOT NULL DEFAULT 0,
+  pack_size_snapshot INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS po_transmissions (
@@ -477,9 +575,47 @@ CREATE TABLE IF NOT EXISTS time_entries (
   edited         INTEGER NOT NULL DEFAULT 0,
   edit_reason    TEXT,
   edited_by      TEXT,
-  ot_approved    INTEGER NOT NULL DEFAULT 0
+  ot_approved    INTEGER NOT NULL DEFAULT 0,
+  source         TEXT NOT NULL DEFAULT 'pin',
+  source_ref     TEXT,
+  break_started_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_time_entries_bdate ON time_entries(business_date);
+
+CREATE TABLE IF NOT EXISTS attendance_devices (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  port INTEGER NOT NULL DEFAULT 4370,
+  encrypted_key TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  auto_sync INTEGER NOT NULL DEFAULT 0,
+  interval_seconds INTEGER NOT NULL DEFAULT 60,
+  last_attempt INTEGER NOT NULL DEFAULT 0,
+  last_success TEXT,
+  last_error TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS attendance_device_users (
+  device_id TEXT NOT NULL REFERENCES attendance_devices(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  employee_id TEXT REFERENCES employees(id) ON DELETE SET NULL,
+  PRIMARY KEY(device_id,user_id),
+  UNIQUE(device_id,employee_id)
+);
+CREATE TABLE IF NOT EXISTS attendance_punches (
+  id TEXT PRIMARY KEY,
+  employee_id TEXT REFERENCES employees(id) ON DELETE SET NULL,
+  device_id TEXT REFERENCES attendance_devices(id) ON DELETE SET NULL,
+  device_user_id TEXT,
+  source TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  punched_at TEXT NOT NULL,
+  event_key TEXT NOT NULL UNIQUE,
+  received_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attendance_punches_employee ON attendance_punches(employee_id,punched_at);
 
 -- ============================================== BUSINESS DAY / Z-REPORT / QR
 CREATE TABLE IF NOT EXISTS business_days (
@@ -488,12 +624,21 @@ CREATE TABLE IF NOT EXISTS business_days (
   opened_at      TEXT NOT NULL DEFAULT (datetime('now')),
   closed_at      TEXT,
   opening_float  INTEGER NOT NULL DEFAULT 0,
+  opening_bank INTEGER NOT NULL DEFAULT 0,
+  opening_confirmed INTEGER NOT NULL DEFAULT 0,
+  opening_source_report_id TEXT,
   expected_cash  INTEGER NOT NULL DEFAULT 0,
   counted_cash   INTEGER,
   variance       INTEGER,
   status         TEXT NOT NULL DEFAULT 'open',  -- open|closed
   notes          TEXT NOT NULL DEFAULT '',
-  closed_by      TEXT
+  closed_by      TEXT,
+  closed_by_id TEXT,
+  expected_bank INTEGER,
+  actual_bank INTEGER,
+  bank_variance INTEGER,
+  reconcile_draft TEXT,
+  reconcile_revision INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS cash_counts (
@@ -513,6 +658,22 @@ CREATE TABLE IF NOT EXISTS z_reports (
   generated_at    TEXT NOT NULL DEFAULT (datetime('now')),
   payload         TEXT NOT NULL DEFAULT '{}'    -- frozen JSON snapshot
 );
+CREATE INDEX IF NOT EXISTS idx_z_reports_date ON z_reports(business_date);
+CREATE TRIGGER IF NOT EXISTS z_report_one_close BEFORE INSERT ON z_reports
+WHEN EXISTS(SELECT 1 FROM z_reports WHERE business_date=NEW.business_date)
+BEGIN SELECT RAISE(ABORT,'This business day already has a saved Z Report'); END;
+CREATE TRIGGER IF NOT EXISTS closed_day_manual_insert BEFORE INSERT ON day_book_entries
+WHEN EXISTS(SELECT 1 FROM business_days WHERE business_date=NEW.business_date AND status='closed') OR EXISTS(SELECT 1 FROM z_reports WHERE business_date=NEW.business_date)
+BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;
+CREATE TRIGGER IF NOT EXISTS closed_day_manual_update BEFORE UPDATE ON day_book_entries
+WHEN EXISTS(SELECT 1 FROM business_days WHERE business_date=OLD.business_date AND status='closed') OR EXISTS(SELECT 1 FROM z_reports WHERE business_date=OLD.business_date)
+BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;
+CREATE TRIGGER IF NOT EXISTS closed_day_payment_insert BEFORE INSERT ON payments
+WHEN NEW.status='captured' AND EXISTS(SELECT 1 FROM z_reports WHERE business_date=COALESCE(NEW.business_date,(SELECT business_date FROM orders WHERE id=NEW.order_id),substr(NEW.created_at,1,10)))
+BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;
+CREATE TRIGGER IF NOT EXISTS closed_day_payment_capture BEFORE UPDATE OF status ON payments
+WHEN NEW.status='captured' AND OLD.status<>'captured' AND EXISTS(SELECT 1 FROM z_reports WHERE business_date=COALESCE(NEW.business_date,(SELECT business_date FROM orders WHERE id=NEW.order_id),substr(NEW.created_at,1,10)))
+BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;
 
 CREATE TABLE IF NOT EXISTS qr_tokens (
   token      TEXT PRIMARY KEY,
@@ -545,6 +706,27 @@ CREATE TABLE IF NOT EXISTS table_guests (
 );
 CREATE INDEX IF NOT EXISTS idx_table_guests_session ON table_guests(session_id);
 
+-- The printed QR identifies a table. Only an approved, private browser
+-- credential grants access to a particular visit. Never store the raw secret.
+CREATE TABLE IF NOT EXISTS table_visit_requests (
+  id TEXT PRIMARY KEY,
+  table_id TEXT NOT NULL REFERENCES tables(id) ON DELETE CASCADE,
+  session_id TEXT REFERENCES table_sessions(id) ON DELETE CASCADE,
+  guest_id TEXT REFERENCES table_guests(id) ON DELETE CASCADE,
+  credential_hash TEXT NOT NULL UNIQUE,
+  source_hash TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('start','join')),
+  guest_name TEXT NOT NULL,
+  party_size INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','declined','expired')),
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  decided_at TEXT,
+  decided_by TEXT,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_visit_requests_queue ON table_visit_requests(status, expires_at, table_id);
+
 CREATE TABLE IF NOT EXISTS service_requests (
   id                 TEXT PRIMARY KEY,
   table_id           TEXT NOT NULL REFERENCES tables(id) ON DELETE CASCADE,
@@ -558,7 +740,11 @@ CREATE TABLE IF NOT EXISTS service_requests (
   created_at         TEXT NOT NULL DEFAULT (datetime('now')),
   acknowledged_at    TEXT,
   resolved_at        TEXT,
-  resolved_by        TEXT
+  resolved_by        TEXT,
+  fulfillment_kind   TEXT,
+  fulfilled_at       TEXT,
+  fulfilled_quantity INTEGER,
+  order_item_id      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_service_requests_status ON service_requests(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_service_requests_table ON service_requests(table_id, status);
@@ -644,4 +830,26 @@ CREATE TABLE IF NOT EXISTS quiz_answers (
   points_earned  INTEGER NOT NULL DEFAULT 0,
   answered_at    TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE(match_id, round_number, participant_id)
+);
+
+-- Durable staff alerts; read state belongs to each employee, not the terminal.
+CREATE TABLE IF NOT EXISTS staff_notifications (
+  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  event_key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  order_id TEXT,
+  table_id TEXT,
+  station TEXT,
+  created_at TEXT NOT NULL,
+  created_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_staff_notifications_recent ON staff_notifications(created_ms,kind);
+CREATE TABLE IF NOT EXISTS staff_notification_reads (
+  notification_id TEXT NOT NULL REFERENCES staff_notifications(id) ON DELETE CASCADE,
+  employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  read_at TEXT NOT NULL,
+  PRIMARY KEY(notification_id,employee_id)
 );

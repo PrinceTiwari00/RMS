@@ -206,10 +206,10 @@ export default function SettingsPage() {
             <h1 className="text-[21px] font-black tracking-tight text-ink">Settings & configuration</h1>
             <Chip tone="brand">{modeLabel}</Chip>
           </div>
-          <p className="mt-0.5 text-[12px] text-ink-faint">Shape RMS around your restaurant — no code deploy required.</p>
+          <p className="mt-0.5 text-xs text-ink-faint">Shape RMS around your restaurant — no code deploy required.</p>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <span className={`mr-1 hidden items-center gap-1.5 text-[11px] font-semibold sm:flex ${dirty ? "text-warn" : "text-ok"}`}>
+          <span className={`mr-1 hidden items-center gap-1.5 text-xs font-semibold sm:flex ${dirty ? "text-warn" : "text-ok"}`}>
             <span className={`size-1.5 rounded-full ${dirty ? "bg-warn" : "bg-ok"}`} />
             {dirty ? "Unsaved changes" : "All changes saved"}
           </span>
@@ -224,8 +224,8 @@ export default function SettingsPage() {
       <div className="grid items-start gap-4 xl:grid-cols-[242px_minmax(0,1fr)]">
         <aside className="card overflow-hidden xl:sticky xl:top-[66px]">
           <div className="border-b border-rule bg-paper-sunken/60 px-3 py-3">
-            <p className="text-[10px] font-black uppercase tracking-[0.1em] text-ink-faint">Configuration workspace</p>
-            <p className="mt-1 text-[11px] text-ink-soft">Six connected areas, one restaurant profile.</p>
+            <p className="text-caption font-black uppercase tracking-[0.1em] text-ink-faint">Configuration workspace</p>
+            <p className="mt-1 text-xs text-ink-soft">Six connected areas, one restaurant profile.</p>
           </div>
           <nav className="no-scrollbar flex overflow-x-auto p-2 xl:flex-col xl:overflow-visible" aria-label="Settings sections">
             {SECTIONS.map((entry) => {
@@ -245,27 +245,27 @@ export default function SettingsPage() {
                     <Icon name={entry.icon} className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[12px] font-extrabold leading-tight">{entry.label}</span>
-                    <span className={`mt-0.5 block text-[10px] ${active ? "text-brand-700/70" : "text-ink-faint"}`}>{entry.description}</span>
+                    <span className="block text-xs font-extrabold leading-tight">{entry.label}</span>
+                    <span className={`mt-0.5 block text-caption ${active ? "text-brand-700/70" : "text-ink-faint"}`}>{entry.description}</span>
                   </span>
-                  <span className={`tnum hidden text-[9px] font-bold xl:block ${active ? "text-brand-500" : "text-ink-faint/60"}`}>{entry.step}</span>
+                  <span className={`tnum hidden text-caption font-bold xl:block ${active ? "text-brand-500" : "text-ink-faint/60"}`}>{entry.step}</span>
                 </button>
               );
             })}
           </nav>
           <div className="hidden border-t border-rule bg-paper-sunken/40 px-4 py-3 xl:block">
-            <div className="flex items-center gap-2 text-[11px] font-bold text-ink-soft"><Icon name="lock" className="size-3.5 text-ok" />Manager-only workspace</div>
-            <p className="mt-1 text-[10px] leading-relaxed text-ink-faint">Every saved change is written to the audit trail with your staff identity.</p>
+            <div className="flex items-center gap-2 text-xs font-bold text-ink-soft"><Icon name="lock" className="size-3.5 text-ok" />Manager-only workspace</div>
+            <p className="mt-1 text-caption leading-relaxed text-ink-faint">Every saved change is written to the audit trail with your staff identity.</p>
           </div>
         </aside>
 
         <main className="min-w-0">
           <div className="mb-3 flex items-end justify-between gap-3 px-1">
             <div>
-              <p className="text-[10px] font-black uppercase tracking-[0.1em] text-brand-600">{current.step} · Configuration</p>
+              <p className="text-caption font-black uppercase tracking-[0.1em] text-brand-600">{current.step} · Configuration</p>
               <h2 className="mt-0.5 text-[17px] font-extrabold text-ink">{current.label}</h2>
             </div>
-            <span className="hidden text-[11px] text-ink-faint md:block">Ctrl / ⌘ + S to save</span>
+            <span className="hidden text-xs text-ink-faint md:block">Ctrl / ⌘ + S to save</span>
           </div>
 
           {section === "store" && <StoreSection {...common} />}
@@ -298,7 +298,7 @@ export default function SettingsPage() {
             >
               <Icon name="arrow-left" className="size-3.5" />Previous
             </Button>
-            <span className="text-[11px] font-semibold text-ink-faint">{current.short}</span>
+            <span className="text-xs font-semibold text-ink-faint">{current.short}</span>
             <Button
               variant="soft"
               size="sm"
@@ -317,8 +317,8 @@ export default function SettingsPage() {
         <div className="sticky bottom-3 z-30 mx-auto flex w-full max-w-2xl items-center gap-3 rounded-2xl border border-brand-200 bg-white/95 px-4 py-3 shadow-xl backdrop-blur">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-warn-soft text-warn"><Icon name="edit" className="size-4" /></span>
           <div className="min-w-0 flex-1">
-            <p className="text-[12px] font-extrabold text-ink">You have unsaved configuration</p>
-            <p className="truncate text-[10px] text-ink-faint">{settingsDirty ? "Restaurant settings" : ""}{settingsDirty && changedRoles.length ? " + " : ""}{changedRoles.length ? `${changedRoles.length} role${changedRoles.length === 1 ? "" : "s"}` : ""}</p>
+            <p className="text-xs font-extrabold text-ink">You have unsaved configuration</p>
+            <p className="truncate text-caption text-ink-faint">{settingsDirty ? "Restaurant settings" : ""}{settingsDirty && changedRoles.length ? " + " : ""}{changedRoles.length ? `${changedRoles.length} role${changedRoles.length === 1 ? "" : "s"}` : ""}</p>
           </div>
           <Button variant="ghost" size="sm" disabled={saving} onClick={discard}>Discard</Button>
           <Button variant="primary" size="sm" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save all"}</Button>

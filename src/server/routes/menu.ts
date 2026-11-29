@@ -24,7 +24,6 @@ import {
   reorderGroups,
   reorderItems,
   reorderOptions,
-  refreshItemCost,
   setAvailability,
   updateCategory,
   updateGroup,
@@ -32,7 +31,6 @@ import {
   updateOption,
 } from "@/server/menu";
 import { bool, has, int, nullableStr, optBool, optStr, paisa, str, strArr } from "@/server/coerce";
-import { getRecipeCosting } from "@/server/inventory";
 
 route("GET", "menu", null, ({ query }) => ({
   categories: getCategories(),
@@ -46,7 +44,7 @@ route("GET", "menu", null, ({ query }) => ({
 route("GET", "menu/items/:id", null, ({ params }) => {
   const item = getMenuItem(params.id);
   if (!item) throw badRequest("Menu item not found");
-  return { item, defaultSelection: defaultSelection(item), costing: getRecipeCosting(params.id) };
+  return { item, defaultSelection: defaultSelection(item) };
 });
 
 // ------------------------------------------------------------------- categories
@@ -91,6 +89,7 @@ route("POST", "menu/items", "admin.menu", ({ body }) =>
       emoji: optStr(body, "emoji"),
       isAvailable: optBool(body, "isAvailable"),
       isFeatured: optBool(body, "isFeatured"),
+      requiresPreparation: optBool(body, "requiresPreparation"),
     }),
   ),
 );
@@ -111,6 +110,7 @@ route("PATCH", "menu/items/:id", "admin.menu", ({ params, body }) =>
     emoji: optStr(body, "emoji"),
     isAvailable: optBool(body, "isAvailable"),
     isFeatured: optBool(body, "isFeatured"),
+    requiresPreparation: optBool(body, "requiresPreparation"),
   }),
 );
 
@@ -130,12 +130,6 @@ route("POST", "menu/items/:id/availability", "admin.menu", ({ params, body, user
   setAvailability(params.id, isAvailable, user);
   return { item: getMenuItem(params.id) };
 });
-
-/** Recompute an item's cost from its bill of materials. */
-route("POST", "menu/items/:id/recost", "admin.recipes", ({ params }) => ({
-  cost: refreshItemCost(params.id),
-  costing: getRecipeCosting(params.id),
-}));
 
 // -------------------------------------------------------------- modifier groups
 route("POST", "menu/items/:id/groups", "admin.menu", ({ params, body }) =>

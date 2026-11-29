@@ -16,6 +16,7 @@ __pycache__/
 
 # local database + runtime data (never commit restaurant data)
 data/
+data-demo/
 backups/
 *.db
 *.db-shm

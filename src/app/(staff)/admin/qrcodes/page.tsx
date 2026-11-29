@@ -1,6 +1,7 @@
 "use client";
+import { PageLoadError } from "@/components/PageLoadError";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { api, errorMessage } from "@/lib/api";
 import { usePoll } from "@/lib/store";
@@ -15,6 +16,7 @@ interface QrStickerItem {
 }
 
 interface QrTokensResponse {
+  missingTables: { id: string; label: string }[];
   tokens: QrTokenInfo[];
   stickers: QrStickerItem[];
   enabled: boolean;
@@ -22,11 +24,12 @@ interface QrTokensResponse {
 
 export default function QrCodesPage() {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
-  const { data, reload } = usePoll<QrTokensResponse>(
+  const { data, error, reload } = usePoll<QrTokensResponse>(
     origin ? `qr-tokens?stickers=1&baseUrl=${encodeURIComponent(origin)}` : "qr-tokens?stickers=1",
     { interval: 10000 },
   );
   const [busyToken, setBusyToken] = useState<string | null>(null);
+  const generating = useRef(false);
 
   const tokens = data?.tokens ?? [];
   const stickerMap = new Map((data?.stickers ?? []).map((s) => [s.token, s]));
@@ -67,13 +70,15 @@ export default function QrCodesPage() {
     }
   }
 
+  if (error) return <PageLoadError error={error} onRetry={reload} />;
+
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 lg:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-black text-ink">Table QR Codes</h1>
           <p className="text-xs text-ink-soft">
-            Guests scan these stickers to open the live menu, join their table session, call a waiter, and split the bill.
+            Print once per table. Each party requests a fresh visit; staff approve access from the floor plan or service overview.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -86,6 +91,13 @@ export default function QrCodesPage() {
           </Button>
         </div>
       </div>
+
+      {Boolean(data?.missingTables?.length) && <Card title="Tables without an active QR code" icon="qr"><p className="mb-3 text-sm text-ink-soft">{data!.missingTables.map(table => table.label).join(", ")}. Generate and print new stickers for these tables.</p><Button variant="primary" disabled={Boolean(busyToken)} onClick={async () => {
+        if (generating.current) return; generating.current = true; setBusyToken("generate");
+        try { for (const table of data!.missingTables) await api.post("qr-tokens", { tableId: table.id }); toast("Table QR codes generated", "ok"); }
+        catch (caught) { toast(errorMessage(caught), "late"); }
+        finally { generating.current = false; setBusyToken(null); await reload(); }
+      }}>Generate missing table codes</Button></Card>}
 
       {!data ? (
         <Empty title="Loading table QR codes…" icon="qr" />
@@ -102,7 +114,7 @@ export default function QrCodesPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="text-base font-black text-ink">{row.tableLabel}</p>
-                    <p className="text-[11px] font-semibold text-ink-faint">Table sticker</p>
+                    <p className="text-xs font-semibold text-ink-faint">Permanent table sticker</p>
                   </div>
                   <Chip tone={row.isActive ? "ok" : "neutral"}>{row.isActive ? "Active" : "Paused"}</Chip>
                 </div>
@@ -118,7 +130,7 @@ export default function QrCodesPage() {
                   </div>
                 )}
 
-                <div className="space-y-1 text-[11px] text-ink-soft">
+                <div className="space-y-1 text-xs text-ink-soft">
                   <div className="flex items-center justify-between">
                     <span>Direct URL</span>
                     <button type="button" onClick={() => void copyLink(directPath)} className="font-mono font-bold text-brand-600 hover:underline">
@@ -155,9 +167,10 @@ export default function QrCodesPage() {
                     disabled={busyToken === row.token}
                     onClick={() => void rotate(row)}
                   >
-                    Rotate
+                    Replace QR
                   </Button>
                 </div>
+                <p className="text-caption text-ink-faint">Keep this QR for every party. Replacing it invalidates the printed sticker and requires a new print.</p>
               </Card>
             );
           })}

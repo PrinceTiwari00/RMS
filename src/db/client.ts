@@ -18,6 +18,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { setClockSettingsReader } from "@/domain/time";
+import { requiresPreparationByDefault } from "@/domain/preparation";
 
 export type SqlValue = string | number | bigint | null | Uint8Array;
 
@@ -101,6 +103,17 @@ function connections(): Map<string, DatabaseSync> {
   if (!globalForDb.__rmsDbs) globalForDb.__rmsDbs = new Map();
   return globalForDb.__rmsDbs;
 }
+
+// Read the active tenant's clock without opening a database during pure time calculations.
+setClockSettingsReader(() => {
+  const connection = connections().get(activeDatabasePath());
+  if (!connection) return null;
+  try {
+    const rows = connection.prepare("SELECT key,value FROM settings WHERE key IN ('time_zone','business_day_rollover')").all() as {key:string;value:string}[];
+    const values = Object.fromEntries(rows.map(row => [row.key,row.value]));
+    return { timeZone: values.time_zone, rolloverHour: values.business_day_rollover === undefined ? undefined : Number(values.business_day_rollover) };
+  } catch { return null; }
+});
 
 function connectionFor(target: string): DatabaseSync {
   const cache = connections();
@@ -280,14 +293,103 @@ export function migrate(): void {
   const connection = db();
   connection.exec(schemaCache.sql);
   // Safe additive column migrations for pre-existing tenant/demo SQLite files.
+  ensureColumn(connection, "business_days", "opening_bank", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(connection, "business_days", "opening_confirmed", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(connection, "business_days", "opening_source_report_id", "TEXT");
+  ensureColumn(connection, "business_days", "expected_bank", "INTEGER");
+  ensureColumn(connection, "business_days", "actual_bank", "INTEGER");
+  ensureColumn(connection, "business_days", "bank_variance", "INTEGER");
+  ensureColumn(connection, "business_days", "closed_by_id", "TEXT");
+  ensureColumn(connection, "business_days", "reconcile_draft", "TEXT");
+  ensureColumn(connection, "business_days", "reconcile_revision", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(connection, "menu_items", "spice_level", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(connection, "menu_items", "upsell_item_id", "TEXT");
   ensureColumn(connection, "menu_items", "upsell_discount_percent", "INTEGER NOT NULL DEFAULT 20");
+  ensureColumn(connection, "menu_items", "requires_preparation", "INTEGER NOT NULL DEFAULT 1 CHECK(requires_preparation IN (0,1))");
+  ensureColumn(connection, "order_items", "requires_preparation", "INTEGER NOT NULL DEFAULT 1 CHECK(requires_preparation IN (0,1))");
   ensureColumn(connection, "orders", "session_id", "TEXT");
   ensureColumn(connection, "orders", "guest_id", "TEXT");
   ensureColumn(connection, "orders", "approval_status", "TEXT NOT NULL DEFAULT 'approved'");
   ensureColumn(connection, "orders", "approved_at", "TEXT");
   ensureColumn(connection, "orders", "approved_by", "TEXT");
+  ensureColumn(connection, "payments", "payment_category", "TEXT CHECK(payment_category IN ('cash','bank'))");
+  connection.exec("UPDATE payments SET payment_category=CASE WHEN method='cash' THEN 'cash' ELSE 'bank' END WHERE payment_category IS NULL AND method IN ('cash','bank','card','wallet','esewa','khalti','qr','online','bank_transfer')");
+  for (const column of ["picked_up_at", "picked_up_by", "served_at", "served_by"]) ensureColumn(connection, "order_items", column, "TEXT");
+  for (const column of ["fulfillment_kind", "fulfilled_at", "order_item_id"]) ensureColumn(connection, "service_requests", column, "TEXT");
+  ensureColumn(connection, "service_requests", "fulfilled_quantity", "INTEGER");
+  ensureColumn(connection, "inventory_items", "tracking_mode", "TEXT NOT NULL DEFAULT 'legacy'");
+  ensureColumn(connection, "inventory_items", "sale_mode", "TEXT NOT NULL DEFAULT 'both' CHECK(sale_mode IN ('piece','packed','both'))");
+  for (const column of ["item_name_snapshot", "sku_snapshot", "unit_snapshot", "logged_by_id"]) ensureColumn(connection, "waste_log", column, "TEXT");
+  ensureColumn(connection, "waste_log", "entered_quantity", "REAL");
+  ensureColumn(connection, "waste_log", "sale_unit", "TEXT CHECK(sale_unit IN ('piece','packet'))");
+  ensureColumn(connection, "waste_log", "pack_size_snapshot", "INTEGER");
+  // Old waste quantities remain base units; their historical pack conversion is unknown.
+  connection.exec(`UPDATE waste_log SET
+    item_name_snapshot=COALESCE(item_name_snapshot,(SELECT name FROM inventory_items WHERE id=waste_log.inventory_item_id)),
+    sku_snapshot=COALESCE(sku_snapshot,(SELECT sku FROM inventory_items WHERE id=waste_log.inventory_item_id)),
+    unit_snapshot=COALESCE(unit_snapshot,(SELECT unit FROM inventory_items WHERE id=waste_log.inventory_item_id)),
+    entered_quantity=COALESCE(entered_quantity,quantity)
+    WHERE item_name_snapshot IS NULL OR sku_snapshot IS NULL OR unit_snapshot IS NULL OR entered_quantity IS NULL`);
+  if (!get("SELECT value FROM settings WHERE key='migration.inventory_sale_modes'")) {
+    tx(() => {
+      // Prior versions had no enforced sale mode. Keep both existing units available.
+      run("UPDATE inventory_items SET sale_mode='both'");
+      run("INSERT INTO settings (key,value) VALUES ('migration.inventory_sale_modes','1')");
+    });
+  }
+  ensureColumn(connection, "inventory_items", "created_at", "TEXT");
+  connection.exec(`
+    UPDATE inventory_items SET created_at = COALESCE(
+      (SELECT MIN(a.created_at) FROM audit_log a WHERE a.entity_type='inventory_item'
+        AND a.entity_id=inventory_items.id AND a.action='inventory.create'), datetime('now'))
+      WHERE created_at IS NULL OR trim(created_at)='';
+    CREATE INDEX IF NOT EXISTS idx_inventory_sku_normalized ON inventory_items(upper(trim(sku)));
+    -- Triggers protect new writes without deleting or renaming any historical duplicate codes.
+    CREATE TRIGGER IF NOT EXISTS inventory_item_insert_validation BEFORE INSERT ON inventory_items BEGIN
+      SELECT CASE WHEN trim(NEW.name)='' THEN RAISE(ABORT, 'Item Name is required') END;
+      SELECT CASE WHEN trim(NEW.sku)='' THEN RAISE(ABORT, 'SKU / Item Code is required') END;
+      SELECT CASE WHEN EXISTS (SELECT 1 FROM inventory_items WHERE upper(trim(sku))=upper(trim(NEW.sku)))
+        THEN RAISE(ABORT, 'SKU / Item Code already exists') END;
+    END;
+    CREATE TRIGGER IF NOT EXISTS inventory_item_sku_unique BEFORE UPDATE OF sku ON inventory_items
+      WHEN upper(trim(NEW.sku))<>upper(trim(OLD.sku)) BEGIN
+      SELECT CASE WHEN trim(NEW.sku)='' THEN RAISE(ABORT, 'SKU / Item Code is required') END;
+      SELECT CASE WHEN EXISTS (SELECT 1 FROM inventory_items WHERE id<>OLD.id AND upper(trim(sku))=upper(trim(NEW.sku)))
+        THEN RAISE(ABORT, 'SKU / Item Code already exists') END;
+    END;
+    CREATE TRIGGER IF NOT EXISTS inventory_item_created_at AFTER INSERT ON inventory_items
+      WHEN NEW.created_at IS NULL OR trim(NEW.created_at)='' BEGIN
+      UPDATE inventory_items SET created_at=datetime('now') WHERE id=NEW.id;
+    END;
+  `);
+  ensureColumn(connection, "order_items", "stock_item_id", "TEXT");
+  ensureColumn(connection, "order_items", "stock_units_per_sale", "INTEGER NOT NULL DEFAULT 1");
+  ensureColumn(connection, "order_items", "stock_deducted", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(connection, "po_items", "pack_size_snapshot", "INTEGER");
+  connection.exec(`UPDATE po_items SET pack_size_snapshot = (SELECT pack_size FROM inventory_items WHERE id = po_items.inventory_item_id) WHERE pack_size_snapshot IS NULL`);
+  ensureColumn(connection, "time_entries", "source", "TEXT NOT NULL DEFAULT 'pin'");
+  ensureColumn(connection, "time_entries", "source_ref", "TEXT");
+  ensureColumn(connection, "time_entries", "break_started_at", "TEXT");
+  connection.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_time_entries_source_ref ON time_entries(source_ref) WHERE source_ref IS NOT NULL");
+  if (!get("SELECT value FROM settings WHERE key = 'migration.food_pickup_permission'")) {
+    tx(() => {
+      run("INSERT OR IGNORE INTO role_permissions (role_id, permission) SELECT id, 'pos.serve' FROM roles WHERE name IN ('manager','server','shift_lead','bartender') AND EXISTS (SELECT 1 FROM role_permissions rp WHERE rp.role_id = roles.id AND rp.permission = 'pos.open')");
+      run("INSERT OR IGNORE INTO settings (key,value) VALUES ('migration.food_pickup_permission','1')");
+    });
+  }
+  if (!get("SELECT value FROM settings WHERE key = 'migration.preparation_routing_v1'")) {
+    tx(() => {
+      for (const item of all<{ id: string; name: string }>("SELECT id,name FROM menu_items")) {
+        if (!requiresPreparationByDefault(item.name)) run("UPDATE menu_items SET requires_preparation=0 WHERE id=?", item.id);
+      }
+      // Snapshot routing without rewriting prices, payments or historical preparation statuses.
+      run("UPDATE order_items SET requires_preparation=COALESCE((SELECT requires_preparation FROM menu_items WHERE id=menu_item_id),1)");
+      run(`UPDATE order_items SET kds_status='READY',ready_at=COALESCE(ready_at,sent_at)
+        WHERE requires_preparation=0 AND is_void=0 AND sent_at IS NOT NULL AND kds_status<>'HOLD'
+        AND order_id IN (SELECT id FROM orders WHERE status='sent')`);
+      run("INSERT INTO settings (key,value) VALUES ('migration.preparation_routing_v1','1')");
+    });
+  }
 }
 
 function ensureColumn(connection: DatabaseSync, table: string, column: string, definition: string): void {

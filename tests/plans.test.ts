@@ -28,7 +28,7 @@ import type { Tenant } from "@/server/tenant";
 let tenant: Tenant;
 let adminId: string;
 
-const ALL: Permission[] = ["pos.open", "admin.inventory", "reports.executive", "admin.settings", "kds.bump"];
+const ALL: Permission[] = ["pos.open", "admin.inventory", "reports.executive", "admin.settings", "kds.ready"];
 
 describe("plan entitlements", () => {
   beforeAll(() => {
@@ -67,8 +67,8 @@ describe("plan entitlements", () => {
     expect(filtered).not.toContain("reports.executive");
     expect(filtered).not.toContain("admin.purchasing");
     expect(filtered).not.toContain("admin.schedule");
-    // Expo bumping is core service and stays available on Starter.
-    expect(filtered).toContain("kds.bump");
+    // Kitchen preparation is core service and stays available on Starter.
+    expect(filtered).toContain("kds.ready");
 
     // Standard and pro carry the full role matrix.
     expect(applyPlanToPermissions("standard", ALL)).toEqual(ALL);

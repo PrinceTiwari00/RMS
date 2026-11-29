@@ -9,8 +9,9 @@ import type { Permission } from "@/domain/permissions";
 import type { TableShape, TableStatus } from "@/domain/tables";
 import type { Course, KdsStatus, Urgency } from "@/domain/kds";
 import type { Quadrant } from "@/domain/pmix";
-import type { TenderMethod } from "@/domain/checkout";
+import type { TenderMethod, PaymentCategory } from "@/domain/checkout";
 import type { ServiceStyle } from "@/domain/settings";
+import type { StockSaleMode } from "@/domain/stock-receipt";
 
 // -------------------------------------------------------------------- settings
 export interface Settings {
@@ -101,6 +102,11 @@ export interface ModifierGroup {
 }
 
 export interface MenuItem {
+  requiresPreparation: boolean;
+  stockItemId?: string | null;
+  stockUnitsPerSale?: number;
+  stockAvailableSales?: number | null;
+  saleUnit?: string | null;
   id: string;
   categoryId: string | null;
   categoryName: string;
@@ -134,67 +140,7 @@ export interface MenuItem {
   unitsSold?: number;
 }
 
-export interface PrepStep {
-  text: string;
-  seconds?: number;
-}
-
-export interface PrepSheet {
-  id: string;
-  menuItemId: string;
-  itemName: string;
-  emoji: string;
-  station: string;
-  allergens: string;
-  plating: string;
-  steps: PrepStep[];
-  updatedAt: string;
-}
-
-// --------------------------------------------------------------- kitchen / KDS
-export interface KdsTicket {
-  orderId: string;
-  checkNumber: number | null;
-  tableLabel: string;
-  tableId: string | null;
-  guests: number;
-  serverName: string;
-  channel: string;
-  note: string;
-  sentAt: string | null;
-  firedAt: string | null;
-  minutesElapsed: number;
-  urgency: Urgency;
-  lines: OrderLine[];
-  allReady: boolean;
-  bumped: boolean;
-}
-
-export interface KdsStationView {
-  station: StationInfo;
-  tickets: KdsTicket[];
-  pendingCount: number;
-  holdCount: number;
-  readyCount: number;
-  oldestMinutes: number;
-  itemCount: number;
-}
-
-export interface ExpoStationBreakdown {
-  station: string;
-  name: string;
-  color: string;
-  ready: number;
-  total: number;
-  complete: boolean;
-}
-
-export interface ExpoTicket extends KdsTicket {
-  stationBreakdown: ExpoStationBreakdown[];
-  canBump: boolean;
-  seats: number[];
-}
-
+// Shared kitchen counters for operational reporting.
 export interface KdsMetrics {
   byStation: { station: StationInfo; pending: number; hold: number; ready: number; oldestMinutes: number }[];
   activeTickets: number;
@@ -251,6 +197,7 @@ export interface OrderLineModifier {
 }
 
 export interface OrderLine {
+  requiresPreparation: boolean;
   id: string;
   orderId: string;
   menuItemId: string | null;
@@ -274,6 +221,10 @@ export interface OrderLine {
   sentAt: string | null;
   readyAt: string | null;
   bumpedAt: string | null;
+  pickedUpAt: string | null;
+  pickedUpBy: string | null;
+  servedAt: string | null;
+  servedBy: string | null;
   minutesElapsed: number;
   modifiers: OrderLineModifier[];
 }
@@ -326,6 +277,7 @@ export interface OrderSnapshot extends OrderTotals {
 }
 
 export interface Tender {
+  paymentCategory?: PaymentCategory | null;
   id?: string;
   method: TenderMethod;
   amount: number;
@@ -386,49 +338,15 @@ export interface SessionUser {
   permissions: Permission[];
 }
 
-// ------------------------------------------------------------- host / waitlist
-export interface WaitlistParty {
-  id: string;
-  guestName: string;
-  phone: string;
-  partySize: number;
-  status: "waiting" | "notified" | "seated" | "no_show" | "cancelled";
-  quotedMinutes: number;
-  notes: string;
-  tableId: string | null;
-  tableLabel: string;
-  createdAt: string;
-  notifiedAt: string | null;
-  seatedAt: string | null;
-  waitedMinutes: number;
-  position: number;
-}
-
-export interface Reservation {
-  id: string;
-  guestName: string;
-  phone: string;
-  partySize: number;
-  reservationAt: string;
-  status: "confirmed" | "seated" | "cancelled" | "no_show";
-  tableId: string | null;
-  tableLabel: string;
-  source: string;
-  notes: string;
-  minutesUntil: number;
-}
-
-export interface GuestAlert {
-  id: string;
-  partyId: string;
-  channel: string;
-  message: string;
-  status: string;
-  createdAt: string;
-}
-
 // ------------------------------------------------------------------- inventory
 export interface InventoryItem {
+  saleMode: StockSaleMode;
+  createdAt: string;
+  trackingMode: string;
+  reservedPieces: number;
+  availablePieces: number;
+  fullPackets: number;
+  loosePieces: number;
   id: string;
   sku: string;
   name: string;
@@ -444,53 +362,31 @@ export interface InventoryItem {
   parLevel: number;
   packSize: number;
   lowStockThreshold: number;
-  vendorId: string | null;
-  vendorName: string;
   isActive: boolean;
   safetyStock: number;
   reorderPoint: number;
-  daysOfCover: number;
+  daysOfCover: number | null;
   orderPacks: number;
   health: "out" | "low" | "watch" | "ok";
   stockValue: number;
-  recipesUsedIn: number;
-}
-
-export interface RecipeComponent {
-  menuItemId: string;
-  inventoryItemId: string;
-  itemName: string;
-  unit: string;
-  quantityRequired: number;
-  unitCost: number;
-  lineCost: number;
-  isModifier: boolean;
-  modifierId: string;
-}
-
-export interface RecipeCosting {
-  menuItemId: string;
-  itemName: string;
-  emoji: string;
-  price: number;
-  theoreticalCost: number;
-  storedCost: number;
-  margin: number;
-  marginPercent: number;
-  foodCostPercent: number;
-  components: RecipeComponent[];
-  missing: string[];
 }
 
 export interface WasteEntry {
   id: string;
+  sequence: number;
   inventoryItemId: string;
   itemName: string;
+  sku: string;
   unit: string;
+  /** Existing quantity remains the base-unit amount for compatibility with reports. */
   quantity: number;
+  enteredQuantity: number;
+  saleUnit: "piece" | "packet" | null;
+  packSizeSnapshot: number | null;
   reason: string;
   notes: string;
   loggedBy: string;
+  loggedById: string | null;
   createdAt: string;
   businessDate: string | null;
   value: number;
@@ -509,72 +405,6 @@ export interface CountRecord {
   createdAt: string;
   businessDate: string | null;
   varianceValue: number;
-}
-
-// ------------------------------------------------------------------ purchasing
-export interface Vendor {
-  id: string;
-  name: string;
-  contactName: string;
-  email: string;
-  phone: string;
-  address: string;
-  accountNumber: string;
-  paymentTerms: string;
-  minOrder: number;
-  leadTimeDays: number;
-  ediEnabled: boolean;
-  cutoffTime: string;
-  preferred: boolean;
-  isActive: boolean;
-  itemCount: number;
-  openPoCount: number;
-  spend30d: number;
-}
-
-export interface PurchaseOrderLine {
-  id: string;
-  inventoryItemId: string;
-  itemName: string;
-  unit: string;
-  sku: string;
-  quantityPacks: number;
-  packSize: number;
-  units: number;
-  unitPrice: number;
-  lineTotal: number;
-  currentStock: number;
-  parLevel: number;
-}
-
-export interface PurchaseOrder {
-  id: string;
-  poNumber: string;
-  vendorId: string;
-  vendorName: string;
-  status: "draft" | "approved" | "sent" | "received" | "cancelled";
-  expectedDate: string | null;
-  notes: string;
-  total: number;
-  createdAt: string;
-  approvedAt: string | null;
-  sentAt: string | null;
-  receivedAt: string | null;
-  lines: PurchaseOrderLine[];
-  transmissions: PoTransmission[];
-  ediEnabled: boolean;
-  pastCutoff: boolean;
-}
-
-export interface PoTransmission {
-  id: string;
-  channel: "pdf_email" | "edi_sftp";
-  destination: string;
-  status: "queued" | "sent" | "failed" | "dead";
-  attempts: number;
-  reference: string;
-  payload: string;
-  createdAt: string;
 }
 
 // ----------------------------------------------------------------------- labour
@@ -642,6 +472,34 @@ export interface TimeEntry {
   burdened: number;
   open: boolean;
   liveHours: number;
+  source: string;
+  breakStartedAt: string | null;
+}
+
+export type AttendanceStatus = "on_time" | "late" | "early" | "late_early" | "absent" | "working" | "on_break" | "scheduled" | "not_arrived" | "not_scheduled" | "unscheduled";
+export interface AttendanceDay {
+  employeeId: string; employeeName: string; roleTitle: string; initials: string; color: string;
+  date: string; status: AttendanceStatus; firstIn: string | null; lastOut: string | null;
+  scheduledStart: string | null; scheduledEnd: string | null; scheduledHours: number;
+  workedHours: number; overtimeHours: number; breakMinutes: number;
+  lateMinutes: number; earlyMinutes: number; open: boolean; present: boolean;
+  sources: string[]; edited: boolean; entries: TimeEntry[];
+}
+export interface AttendancePersonSummary {
+  employeeId: string; employeeName: string; roleTitle: string; scheduledDays: number;
+  presentDays: number; absentDays: number; lateDays: number; earlyDays: number;
+  lateMinutes: number; earlyMinutes: number; workedHours: number; overtimeHours: number; openEntries: number;
+}
+export interface AttendanceReport {
+  from: string; to: string; now: string; graceMinutes: number; rows: AttendanceDay[];
+  summary: { present: number; absent: number; late: number; early: number; working: number; onBreak: number; expected: number; hours: number };
+  people: AttendancePersonSummary[];
+}
+export interface AttendanceDevice {
+  id: string; name: string; ip: string; port: number; hasKey: boolean; enabled: boolean;
+  autoSync: boolean; intervalSeconds: number; lastSuccess: string | null; lastError: string; syncing: boolean;
+  users: { userId: string; name: string; employeeId: string | null; employeeName: string | null }[];
+  unmappedPunches: number;
 }
 
 // --------------------------------------------------------------------- reports
@@ -726,6 +584,7 @@ export interface PmixReport {
 }
 
 export interface ZReport {
+  reconciliation?: import("@/types/reconciliation").ReconciliationReport;
   businessDate: string;
   businessDayId: string | null;
   status: "open" | "closed";
@@ -752,6 +611,9 @@ export interface ZReport {
   tenders: { method: string; label: string; amount: number; tips: number; count: number }[];
   cash: {
     openingFloat: number;
+    posCollections?: number;
+    dayBookIncome?: number;
+    dayBookExpenses?: number;
     expectedCash: number;
     countedCash: number | null;
     variance: number | null;
@@ -776,6 +638,23 @@ export interface BusinessDay {
   notes: string;
   liveSales: number;
   liveChecks: number;
+}
+
+export interface DayBookEntry {
+  createdById?: string | null;
+  id: string; voucher: string; businessDate: string; kind: "income" | "expense";
+  amount: number; category: string; method: string; description: string;
+  party: string; reference: string; createdBy: string; createdAt: string;
+  source: "manual" | "pos"; voidedAt: string | null; voidedBy: string | null;
+  voidReason: string; runningNet: number;
+}
+export interface DayBookReport {
+  date: string; dayStatus: "open" | "closed" | "not_opened";
+  entries: DayBookEntry[];
+  totals: { posIncome: number; otherIncome: number; income: number; expenses: number; net: number;
+    cashPos: number; cashIncome: number; cashExpenses: number; openingCash: number | null; expectedCash: number | null };
+  methods: { method: string; label: string; income: number; expenses: number; net: number }[];
+  now: string;
 }
 
 // -------------------------------------------------------------------- customer
@@ -828,6 +707,11 @@ export interface ServiceRequestInfo {
   acknowledgedAt: string | null;
   resolvedAt: string | null;
   elapsedSeconds: number;
+  fulfillmentKind: "complimentary" | "menu_item" | null;
+  fulfilledAt: string | null;
+  fulfilledQuantity: number | null;
+  orderItemId: string | null;
+  servedItemName: string;
 }
 
 export interface GuestReviewInfo {
@@ -905,6 +789,9 @@ export interface GuestOrderView {
   paidAmount: number;
   remainingDue: number;
   review: GuestReviewInfo | null;
+  orderingAllowed: boolean;
+  closedReason: "paid" | "cancelled" | "table_reset" | null;
+  fulfilledRequests?: ServiceRequestInfo[];
 }
 
 export interface CfdView {
@@ -934,19 +821,18 @@ export interface Metrics {
   outOfStock: number;
   pendingKds: number;
   lateKds: number;
-  waitlistCount: number;
-  reservationsToday: number;
   laborHoursToday: number;
   laborCostToday: number;
   laborPercentToday: number;
   staffClockedIn: number;
-  openPoCount: number;
   wasteToday: number;
   openHelpRequests?: number;
   pendingQrOrders?: number;
   avgReviewRating?: number;
   reviewCount?: number;
   floorHealth?: "ALL TABLES OK" | "ATTENTION";
+  readyForPickup?: number;
+  waterRequestsServed?: number;
 }
 
 export interface AuditEntry {
@@ -984,5 +870,53 @@ export interface BootstrapState {
   staff: StaffMember[];
   businessDay: BusinessDay | null;
   metrics: Metrics;
+  now: string;
+}
+
+export interface OperationsOverview {
+  metrics: Metrics;
+  tables: TableSnapshot[];
+  activeOrders: OrderSnapshot[];
+  serviceRequests: ServiceRequestInfo[];
+  kds: KdsMetrics;
+  businessDay: BusinessDay | null;
+  businessDate: string;
+  now: string;
+}
+
+export interface TableVisitRequest {
+  id: string;
+  tableId: string;
+  tableLabel: string;
+  kind: "start" | "join";
+  guestName: string;
+  partySize: number;
+  createdAt: string;
+}
+
+export interface GuestVisitAccess {
+  restaurantName: string;
+  tableLabel: string;
+  capacity: number;
+  canRequest: boolean;
+  kind: "start" | "join";
+  status: "none" | "pending" | "approved" | "completed" | "declined" | "expired";
+  guestName: string;
+  note: string;
+  hasOrder: boolean;
+}
+
+export interface ServiceDish extends OrderLine {
+  checkNumber: number | null;
+  tableLabel: string;
+  guestName: string;
+  channel: OrderSnapshot["channel"];
+  serverId: string | null;
+  serverName: string;
+  collectorName: string;
+}
+
+export interface ServiceBoard {
+  dishes: ServiceDish[];
   now: string;
 }

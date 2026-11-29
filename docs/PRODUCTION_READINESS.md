@@ -32,6 +32,83 @@ not a penetration test or certification of a live deployment.
 - Docker Compose now forwards the documented platform provisioning, directory
   and approved-device configuration variables.
 
+## Restaurant operations update — 2026-11-25
+
+- Added `/overview` with live tickets, service stages, QR approvals, guest-request
+  acknowledge/resolve actions, kitchen station workload, business-day status and
+  links to configuration and daily reconciliation. Values come from tenant data.
+- Managers and shift leads land on the overview. Floor and overview links open
+  the selected POS ticket. The POS has a ticket rail and separate Menu/Ticket
+  panels on narrow screens; checkout checks `pos.checkout` rather than discount
+  permission. Sent-line quantities are locked in the POS so additions are separate.
+- Staff ticket creation and seating are atomic, validate table capacity and
+  prevent duplicate active staff tickets on one table. Batched item additions
+  roll back together when any item fails. New tickets cannot enter a closed
+  business day until it is reopened.
+- Kitchen-readiness overrides require `reports.zreport` and a recorded reason;
+  complimentary tenders use the configured manager approval. Checkout rejects
+  unknown tender methods, invalid/negative amounts or tips, and excess non-cash
+  tender even when cash is also included. Only cash overpayment produces change.
+- Disabled the unconnected payment QR generator outside explicit demo mode and
+  removed the claim that the sample QR works with all wallet apps. Checkout
+  explains that staff record funds verified through their external provider.
+- Added visible loading/retry/stale-data states, periodic bootstrap refresh,
+  reconnect handling, stale-request protection and safer sign-out handling.
+- Added Windows-compatible development and standalone start commands; demo startup
+  isolates its database paths. Explicit project build tracing fixes the nested
+  workspace layout; standalone cleanup excludes the default demo data directory.
+
+These changes improve daily operation and local demonstration. They do not
+complete merchant onboarding, certified terminal/printer integration, fiscal
+compliance, backup recovery acceptance or real restaurant user acceptance testing.
+
+Verification for this update: **104 automated tests passed**, the production build
+and its TypeScript validation passed, and an isolated production-standalone demo
+passed HTTP checks for sign-in and manager landing, overview/POS/floor/Z-report
+pages, CSRF rejection, atomic table seating, duplicate-ticket rejection, batch
+rollback, kitchen readiness, cash checkout/change, table cleaning and sign-out.
+Browser access was unavailable, so visual and interactive browser acceptance
+remains unverified. These HTTP checks are not a substitute for that acceptance.
+
+## Ticket cancellation and food handoff — 2026-11-25
+
+- POS now cancels unpaid tickets with a required reason and an audit record.
+  Unsent tickets release their table; sent tickets require the applicable manager
+  approval, void their kitchen work and leave the table for a physical reset.
+  Paid tickets cannot be cancelled. Cancelled tickets reject subsequent checkout,
+  kitchen completion, item additions and transfers.
+- Food pickup (`/service`) lists individual ready dishes, their quantities,
+  modifiers, notes, table/ticket and assigned server. A conditional collection
+  update prevents two servers claiming the same plates. Collection and service
+  record separate staff identities/timestamps. Only the collector or a manager
+  can complete or return the handoff; service does not close the payment ticket.
+- Partial courses can be collected without waiting for the full order. Paid,
+  ready-but-unserved dishes stay on the pickup list. Served dishes leave the
+  kitchen/pass queues; additions to a previously dispatched ticket reappear.
+- Existing default manager/server/shift-lead/bartender roles receive the new
+  `pos.serve` capability once. Later permission revocations remain authoritative.
+  Startup applies additive migrations to active and suspended tenant databases.
+- Verification: 118 automated tests, production build/type validation and an
+  isolated standalone HTTP workflow covering CSRF, cook/server permissions,
+  partial readiness, collection conflicts, delivery, cancellation approval and
+  paid-ticket protection passed. Visual browser testing was unavailable.
+
+## Guest visit settlement — 2026-11-25
+
+Counter checkout now closes the table's active guest session and waiter requests
+when no other active checks remain, and broadcasts table-scoped payment/order/
+session updates after the payment commits. The guest page clears its cart and
+dialogs, stops its order polling/live subscription and shows a read-only payment
+confirmation. Full QR payments retain their receipt/review flow; partial payments
+keep the visit open. A page bound to its previous check cannot start a replacement
+order or attach to the next party after the table is cleaned. Paid/reset tables
+reject joins, orders and waiter calls rather than automatically opening a visit.
+
+Verification: **123 tests passed**, including counter settlement, stale guest
+requests, table reuse, split/full QR payment and rollback notifications. Production
+build/type validation and an isolated standalone HTTP + SSE test passed. Browser
+visual testing was unavailable.
+
 ## Demo data handling
 
 Normal startup no longer automatically installs demo accounts or sample records.
@@ -59,17 +136,29 @@ They are now disabled or honestly report their state:
 | Guest wallet/card self-pay | Rejected; guest instructed to pay staff | Real provider initiation, signed callbacks, idempotent reconciliation and amount/currency checks |
 | Offline card forwarding | Rejected; new offline card authorizations blocked | Real processor capture/decline handling and reconciliation |
 | Email receipts | Stored as `queued`, never falsely `sent` | Delivery worker/provider integration, retries and delivery status updates |
-| Automated vendor email/SFTP and retries | Rejected, no fabricated successful delivery | Implement real transports and verify delivery before marking sent |
+| Supplier purchase orders and vendor email/SFTP | Retired with user approval; historical records retained | Not part of the retained application |
 
 Entering credentials on the settings page alone does not implement these
-integrations. Purchase-order documents can be exported, but an end-to-end
-production dispatch/receiving workflow still needs a real transport or an audited
-manual-dispatch implementation. Staff checkout records externally collected
+integrations. Supplier purchase-order creation, export and dispatch have been
+retired. Regular inventory Add Stock remains available. Staff checkout records externally collected
 payments; it is not itself a card processor. Never treat a receipt row as proof
 that a gateway settled funds. Printers, payment terminals, SMS and delivery-provider
 connections require separate real-device/provider acceptance testing.
 
 ## Verification performed
+
+- Staff notifications (27 November 2026): 191 tests passed across 21 files, type
+  checking and standalone build passed. Isolated HTTP/SSE checks verified live
+  booking, visit, order, kitchen, pickup and payment alerts, permissions, CSRF,
+  per-employee read state, cursor-based mark-all-read and guest-stream isolation.
+  Browser visual and audio verification remained unavailable (browser host offline).
+
+- Sellable-stock update (27 November 2026): 181 tests passed across 20 files;
+  type checking and standalone build passed. Isolated local HTTP checks covered
+  packet/piece receiving, shared reservations, oversell rejection, cancellation,
+  settlement and delivered bottled water. The existing demo was backed up before
+  adding packaged-stock examples; tickets and eight staff accounts were retained.
+  Browser inspection was unavailable because the browser access host was offline.
 
 - `npm test`: **94 tests passed** across 10 files, including the existing
   ten-stage service workflow and new production security/navigation regressions.

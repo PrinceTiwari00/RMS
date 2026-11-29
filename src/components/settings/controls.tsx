@@ -40,8 +40,8 @@ export function Panel({
             </span>
           )}
           <div className="min-w-0">
-            <h2 className="text-[14px] font-extrabold text-ink">{title}</h2>
-            {description && <p className="mt-0.5 max-w-2xl text-[11px] leading-relaxed text-ink-faint">{description}</p>}
+            <h2 className="text-base font-extrabold text-ink">{title}</h2>
+            {description && <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-ink-faint">{description}</p>}
           </div>
         </div>
         {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
@@ -174,10 +174,10 @@ export function ToggleRow({
     <div className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="text-[13px] font-bold text-ink">{title}</p>
+          <p className="text-sm font-bold text-ink">{title}</p>
           {badge && <Chip tone="neutral">{badge}</Chip>}
         </div>
-        {description && <p className="mt-0.5 max-w-xl text-[11px] leading-relaxed text-ink-faint">{description}</p>}
+        {description && <p className="mt-0.5 max-w-xl text-xs leading-relaxed text-ink-faint">{description}</p>}
       </div>
       <Toggle checked={checked} onChange={onChange} label={title} disabled={disabled} />
     </div>
@@ -206,7 +206,7 @@ export function Segmented({
           disabled={disabled}
           onClick={() => onChange(option.value)}
           aria-pressed={value === option.value}
-          className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-bold transition-all disabled:opacity-40 ${
+          className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all disabled:opacity-40 ${
             value === option.value ? "bg-white text-ink shadow-sm" : "text-ink-faint hover:text-ink"
           }`}
         >
@@ -234,7 +234,7 @@ export function Notice({
     neutral: "border-rule bg-paper-sunken text-ink-soft",
   };
   return (
-    <div className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-[11px] font-semibold leading-relaxed ${styles[tone]}`}>
+    <div className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold leading-relaxed ${styles[tone]}`}>
       <Icon name={icon} className="mt-0.5 size-3.5 shrink-0" />
       <div>{children}</div>
     </div>
@@ -262,7 +262,7 @@ export function SecretField({
       <div className="relative">
         <input
           type={visible ? "text" : "password"}
-          className="field !pr-11 font-mono !text-[12px]"
+          className="field !pr-11 font-mono !text-xs"
           value={value}
           disabled={disabled}
           placeholder={placeholder}
@@ -272,7 +272,7 @@ export function SecretField({
         />
         <button
           type="button"
-          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-[10px] font-bold text-ink-faint hover:bg-paper-sunken hover:text-ink"
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-caption font-bold text-ink-faint hover:bg-paper-sunken hover:text-ink"
           onClick={() => setVisible((current) => !current)}
           aria-label={visible ? `Hide ${label}` : `Show ${label}`}
         >
@@ -318,7 +318,7 @@ export function DaySelector({
             aria-label={`${active ? "Disable" : "Enable"} ${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][day]}`}
             aria-pressed={active}
             onClick={() => onChange(active ? days.filter((entry) => entry !== day) : [...days, day].sort())}
-            className={`size-6 rounded-md text-[10px] font-extrabold transition-colors disabled:opacity-40 ${
+            className={`size-6 rounded-md text-caption font-extrabold transition-colors disabled:opacity-40 ${
               active ? "bg-brand-500 text-white" : "bg-paper-sunken text-ink-faint hover:bg-rule"
             }`}
           >

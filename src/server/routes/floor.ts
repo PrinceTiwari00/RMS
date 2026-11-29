@@ -1,8 +1,8 @@
 /**
  * Floor plan routes — the live room view and the interactive layout builder.
  *
- * Reads are open to any signed-in employee. Seating and status changes need
- * `host.seat`; editing the room's geometry needs `admin.floorplan`, because a
+ * Reads are open to any signed-in employee. Visit/service and cleanup use the
+ * existing `host.seat` capability; room geometry needs `admin.floorplan`, because a
  * careless drag can hide a table from the floor for the rest of the night.
  */
 import { route, created, badRequest } from "@/server/router";
@@ -14,20 +14,17 @@ import {
   deleteTable,
   floorStats,
   getSections,
-  getServers,
   getTable,
   getTables,
   releaseTable,
   saveLayout,
-  seatParty,
-  setTableStatus,
-  suggestTable,
   updateSection,
   updateTableLayout,
 } from "@/server/floor";
-import { bool, has, int, num, nullableStr, optStr, q, qInt, str } from "@/server/coerce";
-import { ALLOWED_TRANSITIONS, TABLE_STATUSES, type TableStatus } from "@/domain/tables";
-import { acknowledgeServiceRequest, getActiveServiceRequests, resolveServiceRequest } from "@/server/engagement";
+import { has, int, num, nullableStr, optStr, q, str } from "@/server/coerce";
+import { ALLOWED_TRANSITIONS, TABLE_STATUSES } from "@/domain/tables";
+import { acknowledgeServiceRequest, getActiveServiceRequests, getServiceRequest, resolveServiceRequest } from "@/server/engagement";
+import { fulfillWaterRequest } from "@/server/water-service";
 import { getActiveOrders } from "@/server/orders";
 
 route("GET", "floor", null, ({ query }) => {
@@ -38,7 +35,6 @@ route("GET", "floor", null, ({ query }) => {
     sections: getSections(),
     tables: section ? tables.filter((table) => table.sectionId === section || table.sectionName === section) : tables,
     stats: floorStats(),
-    servers: getServers(),
     transitions: ALLOWED_TRANSITIONS,
     statuses: TABLE_STATUSES,
     serviceRequests: getActiveServiceRequests(),
@@ -50,38 +46,20 @@ route("POST", "floor/requests/:id/acknowledge", "host.seat", ({ params, user }) 
   request: acknowledgeServiceRequest(params.id, user),
 }));
 
-route("POST", "floor/requests/:id/resolve", "host.seat", ({ params, user }) => ({
-  request: resolveServiceRequest(params.id, user),
+route("POST", "floor/requests/:id/resolve", "host.seat", ({ params, user }) => {
+  const request = getServiceRequest(params.id);
+  if (request?.requestType === "water" && request.status !== "resolved") throw badRequest("Use Serve water to record what was delivered and whether it is chargeable");
+  return { request: resolveServiceRequest(params.id, user) };
+});
+
+route("POST", "floor/requests/:id/fulfill-water", "pos.serve", ({ params, body, user }) => ({
+  request: fulfillWaterRequest(params.id, { kind: str(body, "kind"), quantity: num(body, "quantity", 1), menuItemId: optStr(body, "menuItemId") }, user),
 }));
 
 route("GET", "floor/tables/:id", null, ({ params }) => {
   const table = getTable(params.id);
   if (!table) throw badRequest("Table not found");
   return { table };
-});
-
-/** Best available table for a party size — used by the host stand queue. */
-route("GET", "floor/suggest", "host.seat", ({ query }) => ({
-  table: suggestTable(qInt(query, "party", 2)),
-}));
-
-route("POST", "floor/tables/:id/seat", "host.seat", ({ params, body, user }) =>
-  seatParty(
-    params.id,
-    {
-      guests: int(body, "guests", 2),
-      serverId: nullableStr(body, "serverId") ?? user.id,
-      createOrder: bool(body, "createOrder", true),
-    },
-    user,
-  ),
-);
-
-/** Walk a table through its state machine (seated -> ordered -> billed -> dirty). */
-route("POST", "floor/tables/:id/status", "host.seat", ({ params, body, user }) => {
-  const to = str(body, "status") as TableStatus;
-  if (!TABLE_STATUSES.includes(to)) throw badRequest(`"${to}" is not a valid table status`);
-  return { table: setTableStatus(params.id, to, user) };
 });
 
 route("POST", "floor/tables/:id/clean", "host.seat", ({ params, user }) => ({ table: cleanTable(params.id, user) }));
@@ -107,12 +85,12 @@ route("POST", "floor/tables", "admin.floorplan", ({ body }) =>
     createTable({
       label: str(body, "label"),
       sectionId: nullableStr(body, "sectionId"),
-      capacity: int(body, "capacity", 4),
+      capacity: num(body, "capacity", 4),
       shape: optStr(body, "shape"),
       x: num(body, "x", 0),
       y: num(body, "y", 0),
-      w: num(body, "w", 90),
-      h: num(body, "h", 90),
+      w: num(body, "w", 11),
+      h: num(body, "h", 15),
       rotation: num(body, "rotation", 0),
     }),
   ),
@@ -121,8 +99,8 @@ route("POST", "floor/tables", "admin.floorplan", ({ body }) =>
 route("PATCH", "floor/tables/:id", "admin.floorplan", ({ params, body }) => ({
   table: updateTableLayout(params.id, {
     label: optStr(body, "label"),
-    sectionId: nullableStr(body, "sectionId"),
-    capacity: has(body, "capacity") ? int(body, "capacity") : undefined,
+    sectionId: has(body, "sectionId") ? nullableStr(body, "sectionId") : undefined,
+    capacity: has(body, "capacity") ? num(body, "capacity") : undefined,
     shape: optStr(body, "shape"),
     x: has(body, "x") ? num(body, "x") : undefined,
     y: has(body, "y") ? num(body, "y") : undefined,

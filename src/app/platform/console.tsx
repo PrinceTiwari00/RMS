@@ -204,18 +204,18 @@ export function PlatformConsole({
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-extrabold leading-tight">Platform console</p>
-            <p className="text-[11px] text-stage-soft">Super admin · restaurant registry</p>
+            <p className="text-xs text-stage-soft">Super admin · restaurant registry</p>
           </div>
           <div className="flex items-center gap-2">
             {demoMode && <Chip tone="warn">Demo mode</Chip>}
             <div className="text-right">
-              <p className="text-[12px] font-bold text-stage-ink">{account.name}</p>
-              <p className="text-[10px] text-stage-soft">{account.email}</p>
+              <p className="text-xs font-bold text-stage-ink">{account.name}</p>
+              <p className="text-caption text-stage-soft">{account.email}</p>
             </div>
             <button
               type="button"
               onClick={onSignOut}
-              className="rounded-lg border border-stage-rule px-2.5 py-1.5 text-[11px] font-bold text-stage-soft transition-colors hover:text-stage-ink"
+              className="rounded-lg border border-stage-rule px-2.5 py-1.5 text-xs font-bold text-stage-soft transition-colors hover:text-stage-ink"
             >
               Sign out
             </button>
@@ -233,7 +233,7 @@ export function PlatformConsole({
         </div>
 
         {error && (
-          <p role="alert" className="mb-4 rounded-xl bg-late-soft px-3 py-2.5 text-[12px] font-semibold text-late">
+          <p role="alert" className="mb-4 rounded-xl bg-late-soft px-3 py-2.5 text-xs font-semibold text-late">
             {error}
           </p>
         )}
@@ -250,12 +250,12 @@ export function PlatformConsole({
               key={key}
               type="button"
               onClick={() => setTab(key)}
-              className={`rounded-lg px-3 py-1.5 text-[12px] font-bold transition-colors ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
                 tab === key ? "bg-brand-500 text-white" : "bg-paper-raised text-ink-soft hover:text-ink"
               }`}
             >
               {label}
-              <span className={`ml-1.5 rounded px-1 text-[10px] ${tab === key ? "bg-white/20" : "bg-paper-sunken"}`}>
+              <span className={`ml-1.5 rounded px-1 text-caption ${tab === key ? "bg-white/20" : "bg-paper-sunken"}`}>
                 {count}
               </span>
             </button>
@@ -264,7 +264,7 @@ export function PlatformConsole({
             <button
               type="button"
               onClick={() => void refresh()}
-              className="rounded-lg px-2 py-1.5 text-[11px] font-bold text-ink-faint hover:text-ink"
+              className="rounded-lg px-2 py-1.5 text-xs font-bold text-ink-faint hover:text-ink"
             >
               Refresh
             </button>
@@ -332,12 +332,12 @@ export function PlatformConsole({
         )}
 
         {demoMode && demoCredentials && (
-          <p className="mt-6 text-center text-[11px] text-ink-faint">
+          <p className="mt-6 text-center text-xs text-ink-faint">
             Demo platform account: <span className="font-mono font-bold text-ink-soft">{demoCredentials.email}</span> /{" "}
             <span className="font-mono font-bold text-ink-soft">{demoCredentials.password}</span>
           </p>
         )}
-        <p className="mt-2 text-center text-[11px] text-ink-faint">
+        <p className="mt-2 text-center text-xs text-ink-faint">
           <Link href="/login" className="font-bold text-brand-700 hover:underline">
             Restaurant staff sign-in →
           </Link>
@@ -351,7 +351,7 @@ function SummaryTile({ label, value, tone = "neutral" }: { label: string; value:
   const color = tone === "ok" ? "text-ok" : tone === "warn" ? "text-warn" : "text-ink";
   return (
     <div className="card px-3 py-2.5">
-      <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-ink-faint">{label}</p>
+      <p className="text-caption font-bold uppercase tracking-[0.08em] text-ink-faint">{label}</p>
       <p className={`tnum mt-0.5 text-xl font-black ${color}`}>{value}</p>
     </div>
   );
@@ -410,8 +410,8 @@ function RestaurantCard({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <h3 className="truncate text-[15px] font-extrabold text-ink">{tenant.name}</h3>
-            <span className="rounded bg-paper-sunken px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink-soft">
+            <h3 className="truncate text-lg font-extrabold text-ink">{tenant.name}</h3>
+            <span className="rounded bg-paper-sunken px-1.5 py-0.5 font-mono text-caption font-bold text-ink-soft">
               {tenant.code}
             </span>
             <Chip tone={suspended ? "late" : "ok"} dot>
@@ -423,32 +423,32 @@ function RestaurantCard({
             )}
             {!tenant.stats.healthy && <Chip tone="warn">Database unreadable</Chip>}
           </div>
-          <p className="mt-0.5 truncate text-[11px] text-ink-faint">
+          <p className="mt-0.5 truncate text-xs text-ink-faint">
             {tenant.tagline || "No tagline"} · admin {tenant.adminName || "—"} · PIN {tenant.pinLength} digits · created{" "}
             {tenant.createdAt.slice(0, 10)}
           </p>
           {tenant.contactEmail && (
-            <p className="truncate text-[11px] text-ink-faint">
+            <p className="truncate text-xs text-ink-faint">
               {tenant.contactName || "Owner"} · {tenant.contactEmail}
               {tenant.contactPhone ? ` · ${tenant.contactPhone}` : ""}
             </p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" onClick={() => void copyLink()} className="btn btn-ghost !px-2.5 !py-1.5 !text-[11px]">
+          <button type="button" onClick={() => void copyLink()} className="btn btn-ghost !px-2.5 !py-1.5 !text-xs">
             <Icon name="qr" className="size-3.5" /> Sign-in link
           </button>
           <button
             type="button"
             onClick={() => setResetting((current) => !current)}
-            className="btn btn-ghost !px-2.5 !py-1.5 !text-[11px]"
+            className="btn btn-ghost !px-2.5 !py-1.5 !text-xs"
           >
             <Icon name="lock" className="size-3.5" /> Reset admin PIN
           </button>
           <button
             type="button"
             onClick={() => setEditing((current) => !current)}
-            className="btn btn-ghost !px-2.5 !py-1.5 !text-[11px]"
+            className="btn btn-ghost !px-2.5 !py-1.5 !text-xs"
           >
             <Icon name="edit" className="size-3.5" /> Details
           </button>
@@ -456,7 +456,7 @@ function RestaurantCard({
             type="button"
             disabled={busy}
             onClick={() => onStatus(suspended ? "active" : "suspended")}
-            className={`btn !px-2.5 !py-1.5 !text-[11px] ${suspended ? "btn-primary" : "btn-danger"}`}
+            className={`btn !px-2.5 !py-1.5 !text-xs ${suspended ? "btn-primary" : "btn-danger"}`}
           >
             {busy ? <Spinner className="size-3.5" /> : <Icon name={suspended ? "check" : "alert"} className="size-3.5" />}
             {suspended ? "Reactivate" : "Suspend"}
@@ -478,7 +478,7 @@ function RestaurantCard({
 
       {editing && (
         <div className="mt-3 rounded-xl border border-rule bg-paper-sunken p-3">
-          <p className="text-[11px] font-bold text-ink">Restaurant details</p>
+          <p className="text-xs font-bold text-ink">Restaurant details</p>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
             <Field label="Name">
               <TextInput value={draft.name} onChange={(value) => setDraft({ ...draft, name: value })} />
@@ -510,13 +510,13 @@ function RestaurantCard({
             </Field>
           </div>
           <div className="mt-2 flex items-center justify-end gap-2">
-            <button type="button" className="btn btn-ghost !px-3 !py-1.5 !text-[11px]" onClick={() => setEditing(false)}>
+            <button type="button" className="btn btn-ghost !px-3 !py-1.5 !text-xs" onClick={() => setEditing(false)}>
               Cancel
             </button>
             <button
               type="button"
               disabled={busy || !draft.name.trim()}
-              className="btn btn-primary !px-3 !py-1.5 !text-[11px]"
+              className="btn btn-primary !px-3 !py-1.5 !text-xs"
               onClick={() => {
                 onUpdate(draft);
                 setEditing(false);
@@ -530,8 +530,8 @@ function RestaurantCard({
 
       {resetting && (
         <div className="mt-3 rounded-xl border border-rule bg-paper-sunken p-3">
-          <p className="text-[11px] font-bold text-ink">Set a new restaurant admin PIN</p>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-faint">
+          <p className="text-xs font-bold text-ink">Set a new restaurant admin PIN</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-ink-faint">
             The owner signs in with this PIN. It is hashed in the restaurant database and shown once here — nothing
             else in the restaurant is changed.
           </p>
@@ -561,7 +561,7 @@ function RestaurantCard({
         </div>
       )}
 
-      {tenant.notes && <p className="mt-2 text-[11px] italic text-ink-faint">{tenant.notes}</p>}
+      {tenant.notes && <p className="mt-2 text-xs italic text-ink-faint">{tenant.notes}</p>}
     </article>
   );
 }
@@ -569,8 +569,8 @@ function RestaurantCard({
 function Metric({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p className="text-[9px] font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
-      <p className="tnum text-[13px] font-extrabold text-ink">{value}</p>
+      <p className="text-caption font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
+      <p className="tnum text-sm font-extrabold text-ink">{value}</p>
     </div>
   );
 }
@@ -650,9 +650,9 @@ function CreateRestaurantForm({
     <section className="card mb-4 border-brand-200">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
-          <p className="text-[10px] font-black uppercase tracking-[0.09em] text-brand-600">Provision a restaurant</p>
+          <p className="text-caption font-black uppercase tracking-[0.09em] text-brand-600">Provision a restaurant</p>
           <h2 className="text-lg font-black text-ink">Create a restaurant account</h2>
-          <p className="mt-0.5 text-[11px] text-ink-faint">
+          <p className="mt-0.5 text-xs text-ink-faint">
             This creates an isolated database, installs the role matrix and creates the restaurant administrator.
           </p>
         </div>
@@ -661,7 +661,7 @@ function CreateRestaurantForm({
         </button>
       </div>
 
-      {error && <p role="alert" className="mb-3 rounded-xl bg-late-soft px-3 py-2 text-[12px] font-semibold text-late">{error}</p>}
+      {error && <p role="alert" className="mb-3 rounded-xl bg-late-soft px-3 py-2 text-xs font-semibold text-late">{error}</p>}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Restaurant name" hint="Shown on the shell, receipts and reports.">
@@ -740,7 +740,7 @@ function CreateRestaurantForm({
       </div>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] text-ink-faint">
+        <p className="text-xs text-ink-faint">
           A blank workspace starts with no menu or floor. The owner builds those from <code>/admin/menu</code>.
         </p>
         <button type="button" disabled={!canSubmit} onClick={() => void submit()} className="btn btn-primary">
@@ -766,10 +766,10 @@ function HandoffCard({ handoff, onClose }: { handoff: Handoff; onClose: () => vo
     <section className="card mb-4 border-ok/40 bg-ok-soft/40">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="flex items-center gap-1.5 text-[12px] font-extrabold text-ok">
+          <p className="flex items-center gap-1.5 text-xs font-extrabold text-ok">
             <Icon name="check" className="size-4" /> {handoff.restaurantName} is ready
           </p>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-soft">{handoff.note}</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">{handoff.note}</p>
         </div>
         <button type="button" onClick={onClose} aria-label="Dismiss" className="rounded-lg p-1.5 text-ink-faint hover:bg-paper-sunken">
           <Icon name="close" className="size-4" />
@@ -785,7 +785,7 @@ function HandoffCard({ handoff, onClose }: { handoff: Handoff; onClose: () => vo
           onCopy={() => void copy("Link", `${window.location.origin}${handoff.signInUrl}`)}
         />
       </div>
-      <p className="mt-2 text-[11px] font-semibold text-warn">
+      <p className="mt-2 text-xs font-semibold text-warn">
         This PIN is shown once. Give it to {handoff.adminName || "the owner"} and ask them to change it in Users &amp; Permissions.
       </p>
     </section>
@@ -807,9 +807,9 @@ function HandoffValue({
 }) {
   return (
     <div className="rounded-xl border border-rule bg-paper-raised px-2.5 py-2">
-      <p className="text-[9px] font-bold uppercase tracking-[0.08em] text-ink-faint">{label}</p>
+      <p className="text-caption font-bold uppercase tracking-[0.08em] text-ink-faint">{label}</p>
       <div className="flex items-center gap-1.5">
-        <p className={`min-w-0 flex-1 truncate text-[12px] font-bold text-ink ${mono ? "font-mono" : ""} ${sensitive ? "tnum" : ""}`}>
+        <p className={`min-w-0 flex-1 truncate text-xs font-bold text-ink ${mono ? "font-mono" : ""} ${sensitive ? "tnum" : ""}`}>
           {value}
         </p>
         <button type="button" onClick={onCopy} className="rounded p-1 text-ink-faint hover:bg-paper-sunken hover:text-ink" aria-label={`Copy ${label}`}>
@@ -857,26 +857,26 @@ function OperatorsPanel({
   return (
     <div className="grid gap-3 lg:grid-cols-[1.2fr_.8fr]">
       <div className="card">
-        <h3 className="text-[15px] font-bold text-ink">Platform operators</h3>
-        <p className="mt-0.5 text-[11px] text-ink-faint">
+        <h3 className="text-lg font-bold text-ink">Platform operators</h3>
+        <p className="mt-0.5 text-xs text-ink-faint">
           Operators can create and suspend restaurants. They cannot open a restaurant&apos;s orders without that
           restaurant&apos;s staff PIN.
         </p>
         <ul className="mt-3 divide-y divide-rule">
           {accounts.map((entry) => (
             <li key={entry.id} className="flex items-center gap-2 py-2">
-              <span className="flex size-8 items-center justify-center rounded-lg bg-paper-sunken text-[11px] font-black text-ink-soft">
+              <span className="flex size-8 items-center justify-center rounded-lg bg-paper-sunken text-xs font-black text-ink-soft">
                 {entry.name.slice(0, 2).toUpperCase()}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-bold text-ink">
-                  {entry.name} {entry.id === currentId && <span className="text-[10px] font-bold text-brand-600">(you)</span>}
+                <p className="truncate text-sm font-bold text-ink">
+                  {entry.name} {entry.id === currentId && <span className="text-caption font-bold text-brand-600">(you)</span>}
                 </p>
-                <p className="truncate text-[11px] text-ink-faint">{entry.email}</p>
+                <p className="truncate text-xs text-ink-faint">{entry.email}</p>
               </div>
               <div className="text-right">
                 <Chip tone={entry.isActive ? "ok" : "neutral"}>{entry.isActive ? "Active" : "Disabled"}</Chip>
-                <p className="mt-0.5 text-[10px] text-ink-faint">
+                <p className="mt-0.5 text-caption text-ink-faint">
                   {entry.lastSigninAt ? `seen ${entry.lastSigninAt.slice(0, 16)}` : "never signed in"}
                 </p>
               </div>
@@ -886,9 +886,9 @@ function OperatorsPanel({
       </div>
 
       <div className="card">
-        <h3 className="text-[15px] font-bold text-ink">Add an operator</h3>
-        <p className="mt-0.5 text-[11px] text-ink-faint">Minimum 10 characters. Use a password manager.</p>
-        {error && <p className="mt-2 rounded-lg bg-late-soft px-2.5 py-2 text-[11px] font-semibold text-late">{error}</p>}
+        <h3 className="text-lg font-bold text-ink">Add an operator</h3>
+        <p className="mt-0.5 text-xs text-ink-faint">Minimum 10 characters. Use a password manager.</p>
+        {error && <p className="mt-2 rounded-lg bg-late-soft px-2.5 py-2 text-xs font-semibold text-late">{error}</p>}
         <div className="mt-3 grid gap-2">
           <Field label="Name">
             <TextInput value={name} onChange={setName} placeholder="Ops lead" />
@@ -925,8 +925,8 @@ function ActivityPanel({ entries }: { entries: AuditRow[] }) {
   }
   return (
     <div className="card overflow-hidden !p-0">
-      <table className="w-full text-left text-[12px]">
-        <thead className="border-b border-rule bg-paper-sunken text-[10px] uppercase tracking-[0.07em] text-ink-faint">
+      <table className="w-full text-left text-xs">
+        <thead className="border-b border-rule bg-paper-sunken text-caption uppercase tracking-[0.07em] text-ink-faint">
           <tr>
             <th className="px-3 py-2 font-bold">When</th>
             <th className="px-3 py-2 font-bold">Operator</th>
@@ -940,8 +940,8 @@ function ActivityPanel({ entries }: { entries: AuditRow[] }) {
             <tr key={entry.id}>
               <td className="whitespace-nowrap px-3 py-2 tnum text-ink-faint">{entry.createdAt.slice(0, 16)}</td>
               <td className="px-3 py-2 text-ink-soft">{entry.actorEmail}</td>
-              <td className="px-3 py-2 font-mono text-[11px] font-bold text-ink">{entry.action.replace("platform.", "")}</td>
-              <td className="px-3 py-2 font-mono text-[11px] text-ink-soft">{entry.tenantCode || "—"}</td>
+              <td className="px-3 py-2 font-mono text-xs font-bold text-ink">{entry.action.replace("platform.", "")}</td>
+              <td className="px-3 py-2 font-mono text-xs text-ink-soft">{entry.tenantCode || "—"}</td>
               <td className="px-3 py-2 text-ink-faint">{entry.detail || "—"}</td>
             </tr>
           ))}

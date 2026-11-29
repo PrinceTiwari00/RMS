@@ -18,6 +18,7 @@ import { db, get, controlGet, migrate, migrateControl, withTenant } from "@/db/c
 import { ensurePlatformBootstrap } from "@/server/platform";
 import { ensureDemoTenant, listTenants, tenantScope } from "@/server/tenant";
 import { isDemoMode, isProduction, validateProductionEnvironment } from "@/lib/session";
+import { startAttendancePoller } from "@/server/attendance-poller";
 
 let ready = false;
 
@@ -34,6 +35,11 @@ export function ensureDatabase(): void {
   if (isDemoMode()) {
     ensureDemoTenant();
   }
+  // Existing tenants need additive schema/permission migrations on restart too;
+  // provisioning is not the only path that can open a restaurant database.
+  for (const tenant of listTenants({ includeSuspended: true })) {
+    withTenant(tenantScope(tenant), migrate);
+  }
   if (isProduction()) {
     // Refuse a reused demo volume instead of silently exposing known accounts.
     // Never automatically delete databases: an operator must preserve real records.
@@ -47,6 +53,7 @@ export function ensureDatabase(): void {
   // than halfway through the first query.
   db();
   ready = true;
+  startAttendancePoller();
 }
 
 /** True once this process has opened, migrated and seeded the databases. */

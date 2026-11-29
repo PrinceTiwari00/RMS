@@ -1,20 +1,11 @@
-/**
- * Inventory service — item master, stock movements, bill-of-materials deduction,
- * the waste log and stock reconciliation.
- *
- * Every movement writes an immutable ledger row. Selling a dish deducts its raw
- * components through the BOM at close, never at ring-in, so a voided or edited
- * ticket never leaves a phantom deduction behind.
- */
+/** Sellable piece stock, ledger, waste and reconciliation. Historical ingredient rows are retained for compatibility. */
 import { all, get, run, tx, uuid } from "@/db/client";
-import { badRequest, notFound } from "@/server/router";
+import { badRequest, conflict, forbidden, notFound } from "@/server/router";
 import { audit } from "@/server/audit";
-import { refreshItemCost } from "@/server/menu";
+import { deductSellableStock, reservedPieces, whole } from "@/server/sellable-stock";
 import {
   daysOfCover,
   effectiveThreshold,
-  foodCostPercent,
-  grossMarginPercent,
   isLowStock,
   orderQtyPacks,
   reorderPoint,
@@ -25,9 +16,16 @@ import {
 } from "@/domain/inventory";
 import { businessDateNow, nowStamp, shiftDate, today } from "@/domain/time";
 import { formatQuantity } from "@/domain/money";
-import type { CountRecord, InventoryItem, RecipeComponent, RecipeCosting, SessionUser, WasteEntry } from "@/types";
+import { allowsStockSale, stockReceipt, type StockSaleMode } from "@/domain/stock-receipt";
+import { can } from "@/domain/permissions";
+import { orderRequest } from "@/server/order-requests";
+import type { WasteCursor, WasteSectionData } from "@/types/waste";
+import type { CountRecord, InventoryItem, SessionUser, WasteEntry } from "@/types";
 
 interface StockRow {
+  sale_mode: StockSaleMode;
+  created_at: string;
+  tracking_mode: string;
   id: string;
   sku: string;
   name: string;
@@ -43,16 +41,10 @@ interface StockRow {
   par_level: number;
   pack_size: number;
   low_stock_threshold: number;
-  vendor_id: string | null;
-  vendor_name: string | null;
   is_active: number;
-  recipes_used_in: number | null;
 }
 
-const STOCK_SELECT = `
-  SELECT i.*, v.name AS vendor_name,
-         (SELECT COUNT(*) FROM recipes r WHERE r.inventory_item_id = i.id) AS recipes_used_in
-    FROM inventory_items i LEFT JOIN vendors v ON v.id = i.vendor_id`;
+const STOCK_SELECT = "SELECT i.* FROM inventory_items i";
 
 function mapStock(row: StockRow): InventoryItem {
   const basis = {
@@ -66,8 +58,16 @@ function mapStock(row: StockRow): InventoryItem {
     low_stock_threshold: row.low_stock_threshold,
     unit_cost: row.unit_cost,
   };
+  const cover = daysOfCover(basis);
   return {
+    saleMode: row.sale_mode,
+    trackingMode: row.tracking_mode,
+    reservedPieces: reservedPieces(row.id),
+    availablePieces: Math.max(0, row.current_stock - reservedPieces(row.id)),
+    fullPackets: Math.floor(row.current_stock / row.pack_size),
+    loosePieces: row.current_stock % row.pack_size,
     id: row.id,
+    createdAt: row.created_at,
     sku: row.sku,
     name: row.name,
     category: row.category,
@@ -82,25 +82,22 @@ function mapStock(row: StockRow): InventoryItem {
     parLevel: row.par_level,
     packSize: row.pack_size,
     lowStockThreshold: row.low_stock_threshold,
-    vendorId: row.vendor_id,
-    vendorName: row.vendor_name ?? "—",
     isActive: Boolean(row.is_active),
     safetyStock: safetyStock(basis),
     reorderPoint: reorderPoint(basis),
-    daysOfCover: daysOfCover(basis),
+    // No usage history means unknown cover; Infinity is not representable in JSON.
+    daysOfCover: Number.isFinite(cover) ? cover : null,
     orderPacks: orderQtyPacks(basis),
     health: stockHealth(basis),
     stockValue: stockValue(basis),
-    recipesUsedIn: Number(row.recipes_used_in ?? 0),
   };
 }
 
-export function getInventoryItems(filter: { health?: string; category?: string; search?: string; vendorId?: string } = {}): InventoryItem[] {
-  const items = all<StockRow>(`${STOCK_SELECT} WHERE i.is_active = 1 ORDER BY i.category, i.name`).map(mapStock);
+export function getInventoryItems(filter: { health?: string; category?: string; search?: string } = {}): InventoryItem[] {
+  const items = all<StockRow>(`${STOCK_SELECT} WHERE i.is_active = 1 AND i.tracking_mode = 'sellable' ORDER BY i.category, i.name`).map(mapStock);
   return items.filter((item) => {
     if (filter.health && filter.health !== "all" && item.health !== filter.health) return false;
     if (filter.category && filter.category !== "all" && item.category !== filter.category) return false;
-    if (filter.vendorId && filter.vendorId !== "all" && item.vendorId !== filter.vendorId) return false;
     if (filter.search) {
       const needle = filter.search.toLowerCase();
       if (!`${item.name} ${item.sku} ${item.category} ${item.storageLocation}`.toLowerCase().includes(needle)) return false;
@@ -115,7 +112,7 @@ export function getInventoryItem(id: string): InventoryItem | null {
 }
 
 export function inventoryCategories(): string[] {
-  return all<{ category: string }>("SELECT DISTINCT category FROM inventory_items ORDER BY category").map((row) => row.category);
+  return all<{ category: string }>("SELECT DISTINCT category FROM inventory_items WHERE tracking_mode = 'sellable' AND is_active = 1 ORDER BY category").map((row) => row.category);
 }
 
 export function inventoryMetrics() {
@@ -148,49 +145,81 @@ export interface InventoryInput {
   parLevel?: number;
   packSize?: number;
   lowStockThreshold?: number;
-  vendorId?: string | null;
   isActive?: boolean;
 }
 
-export function createInventoryItem(input: InventoryInput, actor: SessionUser | null): InventoryItem {
-  const name = String(input.name ?? "").trim();
-  if (!name) throw badRequest("Item name is required");
+export function createInventoryItem(input: { name?: unknown; sku?: unknown }, actor: SessionUser | null): InventoryItem {
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  const sku = typeof input.sku === "string" ? input.sku.trim().toUpperCase() : "";
+  if (!name) throw badRequest("Item Name is required");
+  if (!sku) throw badRequest("SKU / Item Code is required");
   const id = uuid();
-  run(
-    `INSERT INTO inventory_items (id, sku, name, category, unit, current_stock, unit_cost, storage_location,
-       avg_daily_usage, max_daily_usage, lead_time_days, max_lead_time_days, par_level, pack_size,
-       low_stock_threshold, vendor_id, is_active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id,
-    String(input.sku ?? "").trim().toUpperCase(),
-    name,
-    input.category ?? "produce",
-    input.unit ?? "kg",
-    round2(Number(input.currentStock ?? 0)),
-    Math.round(Number(input.unitCost ?? 0)),
-    input.storageLocation ?? "Walk-in",
-    Number(input.avgDailyUsage ?? 0),
-    Number(input.maxDailyUsage ?? 0),
-    Number(input.leadTimeDays ?? 2),
-    Number(input.maxLeadTimeDays ?? 3),
-    Number(input.parLevel ?? 0),
-    Number(input.packSize ?? 1) || 1,
-    Number(input.lowStockThreshold ?? 0),
-    input.vendorId ?? null,
-    input.isActive === false ? 0 : 1,
-  );
-  audit(actor, "inventory.create", "inventory_item", id, name);
-  return getInventoryItem(id)!;
+  return tx(() => {
+    if (get("SELECT id FROM inventory_items WHERE upper(trim(sku))=?", sku)) {
+      throw conflict("SKU / Item Code already exists");
+    }
+    run(
+      `INSERT INTO inventory_items (id, name, sku, current_stock, category, unit, storage_location, tracking_mode, created_at)
+       VALUES (?, ?, ?, 0, '', 'piece', '', 'sellable', ?)`,
+      id, name, sku, nowStamp(),
+    );
+    audit(actor, "inventory.create", "inventory_item", id, name);
+    return getInventoryItem(id)!;
+  });
+}
+
+/** Save sale configuration and an additive receipt as one audited transaction. */
+export function receiveStock(itemId: string, input: { saleMode?: unknown; packets?: unknown; pieces?: unknown; packSize?: unknown }, actor: SessionUser | null) {
+  return tx(() => {
+    const before = getInventoryItem(itemId);
+    if (!before || before.trackingMode !== "sellable" || !before.isActive) throw badRequest("Choose an active sellable item");
+    const receipt = stockReceipt({
+      saleMode: input.saleMode === undefined ? before.saleMode : input.saleMode,
+      packets: input.packets, pieces: input.pieces,
+      packSize: input.packSize === undefined && input.saleMode === undefined ? before.packSize : input.packSize,
+    });
+    whole(before.currentStock + receipt.piecesAdded, "Resulting stock");
+    const packSize = receipt.packSize ?? before.packSize;
+    if (packSize !== before.packSize && get("SELECT menu_item_id FROM menu_stock_links WHERE inventory_item_id=? AND sale_unit='packet'", itemId)) {
+      whole(before.unitCost * packSize, "Pack cost");
+    }
+    run("UPDATE inventory_items SET sale_mode=?,pack_size=? WHERE id=?", receipt.saleMode, packSize, itemId);
+    if (packSize !== before.packSize) {
+      // Future sales use the new conversion; existing ticket lines keep their frozen conversion.
+      run("UPDATE menu_stock_links SET units_per_sale=? WHERE inventory_item_id=? AND sale_unit='packet'", packSize, itemId);
+      run("UPDATE menu_items SET cost=? WHERE id IN (SELECT menu_item_id FROM menu_stock_links WHERE inventory_item_id=? AND sale_unit='packet')", before.unitCost * packSize, itemId);
+    }
+    const transactionId = adjustStock(itemId, receipt.piecesAdded, "restock", actor);
+    const item = getInventoryItem(itemId)!;
+    audit(actor, "inventory.receive", "inventory_item", itemId, JSON.stringify({
+      ...receipt, packSize, transactionId, previousStock: before.currentStock, newStock: item.currentStock,
+      previousMode: before.saleMode, previousPackSize: before.packSize,
+    }));
+    return { item, transactionId, piecesAdded: receipt.piecesAdded, previousStock: before.currentStock, previousAvailable: before.availablePieces };
+  });
+}
+
+function validateSellableInput(input: InventoryInput) {
+  if (input.name !== undefined && !input.name.trim()) throw badRequest("Item name is required");
+  if (input.unit !== undefined && !["piece", "bottle", "can", "packet", "box"].includes(input.unit)) throw badRequest("Stock must use a countable unit: piece, bottle, can, packet or box");
+  for (const key of ["unitCost", "parLevel", "lowStockThreshold", "packSize"] as const) {
+    if (input[key] !== undefined) whole(Number(input[key]), key === "packSize" ? "Pieces per packet" : key, key === "packSize" ? 1 : 0);
+  }
+  for (const key of ["avgDailyUsage", "maxDailyUsage", "leadTimeDays", "maxLeadTimeDays"] as const) {
+    if (input[key] !== undefined && (!Number.isFinite(Number(input[key])) || Number(input[key]) < 0)) throw badRequest(`${key} must be zero or more`);
+  }
 }
 
 export function updateInventoryItem(id: string, input: InventoryInput, actor: SessionUser | null): InventoryItem {
   const existing = get<StockRow>("SELECT * FROM inventory_items WHERE id = ?", id);
   if (!existing) throw notFound("Inventory item not found");
-  const costChanged = input.unitCost !== undefined && Math.round(Number(input.unitCost)) !== existing.unit_cost;
+  if (existing.tracking_mode !== "sellable") throw badRequest("Historical ingredient records cannot be converted to pieces. Create a sellable item instead.");
+  validateSellableInput(input);
+  if (input.packSize !== undefined && input.packSize !== existing.pack_size && get("SELECT menu_item_id FROM menu_stock_links WHERE inventory_item_id = ? AND sale_unit = 'packet'", id)) throw badRequest("Remove packet menu links before changing pieces per packet, then link the new packet size.");
   run(
     `UPDATE inventory_items SET sku = ?, name = ?, category = ?, unit = ?, unit_cost = ?, storage_location = ?,
        avg_daily_usage = ?, max_daily_usage = ?, lead_time_days = ?, max_lead_time_days = ?, par_level = ?,
-       pack_size = ?, low_stock_threshold = ?, vendor_id = ?, is_active = ?
+       pack_size = ?, low_stock_threshold = ?, is_active = ?
      WHERE id = ?`,
     input.sku ?? existing.sku,
     input.name ?? existing.name,
@@ -205,15 +234,11 @@ export function updateInventoryItem(id: string, input: InventoryInput, actor: Se
     input.parLevel !== undefined ? Number(input.parLevel) : existing.par_level,
     input.packSize !== undefined ? Number(input.packSize) || 1 : existing.pack_size,
     input.lowStockThreshold !== undefined ? Number(input.lowStockThreshold) : existing.low_stock_threshold,
-    input.vendorId !== undefined ? input.vendorId : existing.vendor_id,
     input.isActive === undefined ? existing.is_active : input.isActive ? 1 : 0,
     id,
   );
-  // An ingredient price change re-costs every recipe that uses it.
-  if (costChanged) {
-    const affected = all<{ menu_item_id: string }>("SELECT menu_item_id FROM recipes WHERE inventory_item_id = ?", id);
-    for (const row of affected) refreshItemCost(row.menu_item_id);
-  }
+  // Linked selling sizes share the per-piece purchase cost.
+  run("UPDATE menu_items SET cost = (SELECT units_per_sale * ? FROM menu_stock_links WHERE menu_item_id = menu_items.id) WHERE id IN (SELECT menu_item_id FROM menu_stock_links WHERE inventory_item_id = ?)", input.unitCost ?? existing.unit_cost, id);
   audit(actor, "inventory.update", "inventory_item", id, existing.name);
   return getInventoryItem(id)!;
 }
@@ -230,6 +255,10 @@ export function adjustStock(
   if (!item) throw notFound("Inventory item not found");
   const value = round2(Number(delta));
   if (!Number.isFinite(value) || value === 0) throw badRequest("Adjustment quantity must be a non-zero number");
+  if (item.trackingMode !== "sellable") throw badRequest("Only sellable piece stock can be adjusted");
+  if (!Number.isSafeInteger(Number(delta))) throw badRequest("Movement must be a whole number of pieces");
+  whole(item.currentStock + value, "Resulting pieces");
+  if (item.currentStock + value < item.reservedPieces) throw badRequest(`Cannot remove pieces reserved by open tickets (${item.reservedPieces} reserved)`);
   const txId = uuid();
   tx(() => {
     run("UPDATE inventory_items SET current_stock = current_stock + ? WHERE id = ?", value, itemId);
@@ -275,204 +304,48 @@ export function getLedger(itemId?: string, limit = 200) {
   }));
 }
 
-// ------------------------------------------------------------------- BOM / recipes
-export function getRecipeComponents(menuItemId: string): RecipeComponent[] {
-  return all<{
-    inventory_item_id: string;
-    name: string;
-    unit: string;
-    quantity_required: number;
-    unit_cost: number;
-    is_modifier: number;
-    modifier_id: string;
-  }>(
-    `SELECT r.inventory_item_id, ii.name, ii.unit, r.quantity_required, ii.unit_cost, r.is_modifier, r.modifier_id
-       FROM recipes r JOIN inventory_items ii ON ii.id = r.inventory_item_id
-      WHERE r.menu_item_id = ? ORDER BY ii.name`,
-    menuItemId,
-  ).map((row) => ({
-    menuItemId,
-    inventoryItemId: row.inventory_item_id,
-    itemName: row.name,
-    unit: row.unit,
-    quantityRequired: row.quantity_required,
-    unitCost: row.unit_cost,
-    lineCost: Math.round(row.quantity_required * row.unit_cost),
-    isModifier: Boolean(row.is_modifier),
-    modifierId: row.modifier_id || "",
-  }));
-}
-
-/** Which menu items consume an ingredient — the reverse BOM lookup. */
-export function recipesUsing(itemId: string): { menuItemId: string; itemName: string; emoji: string; quantityRequired: number; unit: string }[] {
-  return all<{ menu_item_id: string; item_name: string; emoji: string; quantity_required: number; unit: string }>(
-    `SELECT r.menu_item_id, mi.name AS item_name, mi.emoji, r.quantity_required, ii.unit
-       FROM recipes r
-       JOIN menu_items mi ON mi.id = r.menu_item_id
-       JOIN inventory_items ii ON ii.id = r.inventory_item_id
-      WHERE r.inventory_item_id = ? ORDER BY mi.name`,
-    itemId,
-  ).map((row) => ({
-    menuItemId: row.menu_item_id,
-    itemName: row.item_name,
-    emoji: row.emoji,
-    quantityRequired: row.quantity_required,
-    unit: row.unit,
-  }));
-}
-
-export function getRecipeCosting(menuItemId: string): RecipeCosting | null {
-  const item = get<{ id: string; name: string; price: number; cost: number; emoji: string }>(
-    "SELECT id, name, price, cost, emoji FROM menu_items WHERE id = ?",
-    menuItemId,
-  );
-  if (!item) return null;
-  const components = getRecipeComponents(menuItemId).filter((component) => !component.isModifier);
-  const theoreticalCost = components.reduce((sum, component) => sum + component.lineCost, 0);
-  const missing = components.filter((component) => component.quantityRequired <= 0).map((component) => component.itemName);
-  return {
-    menuItemId: item.id,
-    itemName: item.name,
-    emoji: item.emoji,
-    price: item.price,
-    theoreticalCost,
-    storedCost: item.cost,
-    margin: item.price - theoreticalCost,
-    marginPercent: grossMarginPercent({ price: item.price, cost: theoreticalCost }),
-    foodCostPercent: foodCostPercent({ price: item.price, cost: theoreticalCost }),
-    components,
-    missing,
-  };
-}
-
-export function getAllRecipeCosting(): (RecipeCosting & { station: string; unitsSold: number })[] {
-  const items = all<{ id: string; station: string; units_sold: number }>(
-    `SELECT mi.id, mi.station,
-            (SELECT COALESCE(SUM(oi.quantity),0) FROM order_items oi JOIN orders o ON o.id = oi.order_id
-              WHERE oi.menu_item_id = mi.id AND oi.is_void = 0 AND o.status = 'closed') AS units_sold
-       FROM menu_items mi ORDER BY mi.name`,
-  );
-  return items
-    .map((row) => {
-      const costing = getRecipeCosting(row.id);
-      return costing ? { ...costing, station: row.station, unitsSold: Number(row.units_sold) } : null;
-    })
-    .filter((entry): entry is RecipeCosting & { station: string; unitsSold: number } => entry !== null);
-}
-
-export function setRecipeComponent(
-  menuItemId: string,
-  inventoryItemId: string,
-  quantity: number,
-  options: { isModifier?: boolean; modifierId?: string } = {},
-): void {
-  if (!get("SELECT id FROM menu_items WHERE id = ?", menuItemId)) throw notFound("Menu item not found");
-  if (!get("SELECT id FROM inventory_items WHERE id = ?", inventoryItemId)) throw notFound("Inventory item not found");
-  const value = round2(Number(quantity));
-  if (!Number.isFinite(value) || value < 0) throw badRequest("Quantity must be zero or more");
-  const modifierId = options.isModifier ? options.modifierId ?? "" : "";
-  run(
-    `INSERT INTO recipes (menu_item_id, inventory_item_id, quantity_required, is_modifier, modifier_id)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(menu_item_id, inventory_item_id, modifier_id) DO UPDATE SET
-       quantity_required = excluded.quantity_required, is_modifier = excluded.is_modifier`,
-    menuItemId,
-    inventoryItemId,
-    value,
-    options.isModifier ? 1 : 0,
-    modifierId,
-  );
-  refreshItemCost(menuItemId);
-}
-
-export function removeRecipeComponent(menuItemId: string, inventoryItemId: string, modifierId = ""): void {
-  run("DELETE FROM recipes WHERE menu_item_id = ? AND inventory_item_id = ? AND modifier_id = ?", menuItemId, inventoryItemId, modifierId);
-  refreshItemCost(menuItemId);
-}
-
-/**
- * Deduct every non-void line's ingredients at check close.
- * Called inside the close transaction so a failed payment cannot consume stock.
- */
-export function deductForOrder(orderId: string, actor: SessionUser | null): { rows: number; entries: { itemId: string; name: string; delta: number }[] } {
-  const lines = all<{ id: string; menu_item_id: string | null; quantity: number }>(
-    "SELECT id, menu_item_id, quantity FROM order_items WHERE order_id = ? AND is_void = 0",
-    orderId,
-  );
-  const entries: { itemId: string; name: string; delta: number }[] = [];
-  const stamp = nowStamp();
-  const businessDate = businessDateNow();
-
-  for (const line of lines) {
-    if (!line.menu_item_id) continue;
-    const components = all<{ inventory_item_id: string; quantity_required: number; is_modifier: number; modifier_id: string; name: string }>(
-      `SELECT r.inventory_item_id, r.quantity_required, r.is_modifier, r.modifier_id, ii.name
-         FROM recipes r JOIN inventory_items ii ON ii.id = r.inventory_item_id
-        WHERE r.menu_item_id = ?`,
-      line.menu_item_id,
-    );
-    const lineModifiers = new Set(
-      all<{ modifier_id: string | null }>("SELECT modifier_id FROM order_item_modifiers WHERE order_item_id = ?", line.id)
-        .map((row) => row.modifier_id)
-        .filter(Boolean) as string[],
-    );
-
-    for (const component of components) {
-      // Modifier-only components are consumed just when that modifier is chosen.
-      if (component.is_modifier && component.modifier_id && !lineModifiers.has(component.modifier_id)) continue;
-      const delta = -round2(component.quantity_required * line.quantity);
-      if (!delta) continue;
-      run("UPDATE inventory_items SET current_stock = current_stock + ? WHERE id = ?", delta, component.inventory_item_id);
-      run(
-        `INSERT INTO inventory_transactions (id, inventory_item_id, delta, reason, reference_id, actor, created_at, business_date)
-         VALUES (?, ?, ?, 'sale', ?, ?, ?, ?)`,
-        uuid(),
-        component.inventory_item_id,
-        delta,
-        orderId,
-        actor?.name ?? "system",
-        stamp,
-        businessDate,
-      );
-      entries.push({ itemId: component.inventory_item_id, name: component.name, delta });
-    }
-  }
-  return { rows: entries.length, entries };
+/** Settle sellable pieces only. Cooking recipes never change inventory. */
+export function deductForOrder(orderId: string, actor: SessionUser | null) {
+  return deductSellableStock(orderId, actor);
 }
 
 // ------------------------------------------------------------------------ waste
 export const WASTE_REASONS = ["spoiled", "dropped", "expired", "overcook", "theft", "other"] as const;
 
 export function logWaste(
-  input: { inventoryItemId: string; quantity: number; reason: string; notes?: string },
+  input: { inventoryItemId: string; quantity: number; reason?: string; notes?: string; unit?: string; packSize?: number; requestId?: string },
   actor: SessionUser | null,
 ): WasteEntry {
-  const item = getInventoryItem(input.inventoryItemId);
-  if (!item) throw notFound("Inventory item not found");
-  const quantity = round2(Math.abs(Number(input.quantity)));
-  if (!Number.isFinite(quantity) || quantity <= 0) throw badRequest("Waste quantity must be greater than zero");
-  if (!(WASTE_REASONS as readonly string[]).includes(input.reason)) throw badRequest("Unknown waste reason");
-  if (quantity > item.currentStock) {
-    throw badRequest(`Only ${formatQuantity(item.currentStock)} ${item.unit} of ${item.name} is on hand`);
-  }
-
-  const id = uuid();
-  const stamp = nowStamp();
-  const businessDate = businessDateNow();
-  tx(() => {
+  if (!actor || !can(actor.permissions, "admin.waste")) throw forbidden("Waste recording permission is required");
+  const details = { inventoryItemId: input.inventoryItemId, quantity: input.quantity, unit: input.unit ?? "piece", packSize: input.packSize,
+    reason: input.reason ?? "other", notes: String(input.notes ?? "").trim() };
+  if (input.requestId !== undefined && !/^[a-zA-Z0-9_-]{16,80}$/.test(input.requestId)) throw badRequest("Invalid waste request ID");
+  if (details.notes.length > 280) throw badRequest("Damage note must be 280 characters or fewer");
+  return orderRequest(`inventory-waste:${actor.id}`, input.requestId, details, () => {
+    // Acquire the write transaction before reading stock, reservations and sale configuration.
+    const item = getInventoryItem(details.inventoryItemId);
+    if (!item) throw notFound("Inventory item not found");
+    if (item.trackingMode !== "sellable" || !item.isActive) throw badRequest("Choose an active sellable stock item");
+    const enteredQuantity = whole(Number(details.quantity), "Waste quantity", 1);
+    if (!allowsStockSale(item.saleMode, details.unit)) throw badRequest(`${item.name}: choose ${item.saleMode === "packed" ? "complete packs" : item.saleMode === "piece" ? "pieces" : "pieces or packs"} for this item's sale mode`);
+    const packSize = details.unit === "packet" ? whole(item.packSize, "Pieces per pack", 1) : 1;
+    if (details.unit === "packet" && details.packSize !== undefined && details.packSize !== packSize) throw conflict("Pack size changed. Review the current stock and try again");
+    const quantity = whole(enteredQuantity * packSize, "Equivalent waste pieces", 1);
+    if (!(WASTE_REASONS as readonly string[]).includes(details.reason)) throw badRequest("Unknown waste reason");
+    if (item.availablePieces <= 0 || quantity > item.availablePieces) {
+      throw badRequest(`${item.name}: only ${item.availablePieces} pieces available${item.reservedPieces ? ` (${item.reservedPieces} reserved by open tickets)` : ""}. Waste cannot exceed available stock`);
+    }
+    const id = uuid(), stamp = nowStamp(), businessDate = businessDateNow();
+    if (!run("UPDATE inventory_items SET current_stock=current_stock-? WHERE id=? AND current_stock>=?", quantity, item.id, quantity + item.reservedPieces).changes) {
+      throw conflict("Stock changed. Review the available quantity and try again");
+    }
     run(
-      `INSERT INTO waste_log (id, inventory_item_id, quantity, reason, notes, logged_by, created_at, business_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      id,
-      item.id,
-      quantity,
-      input.reason,
-      String(input.notes ?? "").slice(0, 280),
-      actor?.name ?? "system",
-      stamp,
-      businessDate,
+      `INSERT INTO waste_log (id,inventory_item_id,quantity,reason,notes,logged_by,created_at,business_date,
+        item_name_snapshot,sku_snapshot,unit_snapshot,entered_quantity,sale_unit,pack_size_snapshot,logged_by_id)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, item.id, quantity, details.reason, details.notes, actor.name, stamp, businessDate,
+      item.name, item.sku, "pieces", enteredQuantity, details.unit, packSize, actor.id,
     );
-    run("UPDATE inventory_items SET current_stock = current_stock - ? WHERE id = ?", quantity, item.id);
     run(
       `INSERT INTO inventory_transactions (id, inventory_item_id, delta, reason, reference_id, actor, created_at, business_date)
        VALUES (?, ?, ?, 'waste', ?, ?, ?, ?)`,
@@ -480,22 +353,31 @@ export function logWaste(
       item.id,
       -quantity,
       id,
-      actor?.name ?? "system",
+      actor.name,
       stamp,
       businessDate,
     );
+    audit(actor, "inventory.waste", "inventory_item", item.id, JSON.stringify({ wasteId: id, enteredQuantity, unit: details.unit, packSize, pieces: quantity, previousStock: item.currentStock, newStock: item.currentStock - quantity, note: details.notes }));
+    return getWasteEntry(id)!;
   });
-  audit(actor, "inventory.waste", "inventory_item", item.id, `${quantity} ${item.unit} — ${input.reason}`);
-  return getWasteEntry(id)!;
 }
 
 function mapWaste(row: {
   id: string;
+  sequence: number;
   inventory_item_id: string;
   name: string;
+  sku: string;
   unit: string;
   unit_cost: number;
   quantity: number;
+  item_name_snapshot: string | null;
+  sku_snapshot: string | null;
+  unit_snapshot: string | null;
+  entered_quantity: number | null;
+  sale_unit: "piece" | "packet" | null;
+  pack_size_snapshot: number | null;
+  logged_by_id: string | null;
   reason: string;
   notes: string;
   logged_by: string;
@@ -504,13 +386,19 @@ function mapWaste(row: {
 }): WasteEntry {
   return {
     id: row.id,
+    sequence: row.sequence,
     inventoryItemId: row.inventory_item_id,
-    itemName: row.name,
-    unit: row.unit,
+    itemName: row.item_name_snapshot ?? row.name,
+    sku: row.sku_snapshot ?? row.sku,
+    unit: row.unit_snapshot ?? row.unit,
     quantity: row.quantity,
+    enteredQuantity: row.entered_quantity ?? row.quantity,
+    saleUnit: row.sale_unit,
+    packSizeSnapshot: row.pack_size_snapshot,
     reason: row.reason,
     notes: row.notes,
     loggedBy: row.logged_by,
+    loggedById: row.logged_by_id,
     createdAt: row.created_at,
     businessDate: row.business_date,
     value: Math.round(row.quantity * row.unit_cost),
@@ -518,16 +406,21 @@ function mapWaste(row: {
 }
 
 const WASTE_SELECT = `
-  SELECT w.*, ii.name, ii.unit, ii.unit_cost FROM waste_log w JOIN inventory_items ii ON ii.id = w.inventory_item_id`;
+  SELECT w.*,w.rowid AS sequence,ii.name,ii.sku,ii.unit,ii.unit_cost FROM waste_log w JOIN inventory_items ii ON ii.id = w.inventory_item_id`;
 
 export function getWasteEntry(id: string): WasteEntry | null {
   const row = get<Parameters<typeof mapWaste>[0]>(`${WASTE_SELECT} WHERE w.id = ?`, id);
   return row ? mapWaste(row) : null;
 }
 
-export function getWaste(filter: { from?: string; to?: string; reason?: string; itemId?: string; limit?: number } = {}): WasteEntry[] {
+export function getWaste(filter: { from?: string; to?: string; reason?: string; itemId?: string; limit?: number; sellableOnly?: boolean; before?: WasteCursor } = {}): WasteEntry[] {
   const clauses: string[] = [];
   const params: unknown[] = [];
+  if (filter.sellableOnly) clauses.push("ii.tracking_mode='sellable'");
+  if (filter.before) {
+    clauses.push("(w.created_at < ? OR (w.created_at = ? AND w.rowid < ?))");
+    params.push(filter.before.createdAt, filter.before.createdAt, filter.before.sequence);
+  }
   if (filter.from) {
     clauses.push("COALESCE(w.business_date, date(w.created_at)) >= ?");
     params.push(filter.from);
@@ -546,10 +439,23 @@ export function getWaste(filter: { from?: string; to?: string; reason?: string; 
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
   return all<Parameters<typeof mapWaste>[0]>(
-    `${WASTE_SELECT} ${where} ORDER BY w.created_at DESC LIMIT ?`,
+    `${WASTE_SELECT} ${where} ORDER BY w.created_at DESC,w.rowid DESC LIMIT ?`,
     ...params,
     filter.limit ?? 500,
   ).map(mapWaste);
+}
+
+export function wasteSection(before?: WasteCursor): WasteSectionData {
+  return tx(() => {
+    const rows = getWaste({ sellableOnly: true, before, limit: 51 });
+    const entries = rows.slice(0, 50), last = entries.at(-1);
+    return {
+      items: getInventoryItems().filter(item => item.availablePieces > 0).map(({ id, name, sku, saleMode, packSize, availablePieces, currentStock }) => ({ id, name, sku, saleMode, packSize, availablePieces, currentStock })),
+      entries,
+      nextCursor: rows.length > 50 && last ? { createdAt: last.createdAt, sequence: last.sequence } : null,
+      serverTime: Date.now(),
+    };
+  });
 }
 
 export function wasteSummary(from: string, to: string) {
@@ -627,7 +533,8 @@ export function getCounts(filter: { date?: string; applied?: boolean; limit?: nu
 export function createCount(input: { inventoryItemId: string; counted: number }, actor: SessionUser | null): CountRecord {
   const item = getInventoryItem(input.inventoryItemId);
   if (!item) throw notFound("Inventory item not found");
-  const counted = round2(Number(input.counted));
+  const counted = whole(Number(input.counted), "Counted pieces");
+  if (item.trackingMode !== "sellable") throw badRequest("Only sellable stock can be counted");
   if (!Number.isFinite(counted) || counted < 0) throw badRequest("Counted quantity must be zero or more");
   const id = uuid();
   run(
@@ -654,7 +561,9 @@ export function applyCount(countId: string, actor: SessionUser | null): CountRec
   if (!row) throw notFound("Count not found");
   if (row.applied) throw badRequest("That count has already been posted");
   tx(() => {
-    adjustStock(row.inventory_item_id, row.variance, "count", actor, countId);
+    const current = getInventoryItem(row.inventory_item_id)!;
+    if (current.currentStock !== row.expected) throw badRequest("Stock changed since this count. Record a fresh count before posting.");
+    if (row.variance) adjustStock(row.inventory_item_id, row.variance, "count", actor, countId);
     run("UPDATE inventory_counts SET applied = 1 WHERE id = ?", countId);
   });
   audit(actor, "inventory.reconcile", "inventory_item", row.inventory_item_id, `variance ${row.variance} posted`);
@@ -685,7 +594,7 @@ export function openingStockOn(date: string): { itemId: string; name: string; op
     `SELECT ii.id, ii.name, ii.current_stock,
             (SELECT COALESCE(SUM(it.delta), 0) FROM inventory_transactions it
               WHERE it.inventory_item_id = ii.id AND date(it.created_at) >= ?) AS movement
-       FROM inventory_items ii WHERE ii.is_active = 1 ORDER BY ii.name`,
+       FROM inventory_items ii WHERE ii.is_active = 1 AND ii.tracking_mode = 'sellable' ORDER BY ii.name`,
     since,
   ).map((row) => ({
     itemId: row.id,

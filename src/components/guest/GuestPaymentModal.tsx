@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { Button, Chip, Icon, Modal, Spinner, TextInput, toast } from "@/components/ui";
 import { formatMoney } from "@/domain/money";
@@ -52,7 +52,9 @@ export function GuestPaymentModal({
   demoMode: boolean;
   onPaid: (result: GuestPayResult) => void;
 }) {
-  const [method, setMethod] = useState<TenderMethod>("wallet");
+  const [method, setMethod] = useState<TenderMethod>("bank");
+  const paymentRequest = useRef<{fingerprint:string;id:string}|null>(null);
+  const paymentLock = useRef(false);
   const [tipPercent, setTipPercent] = useState(0);
   const [splitWays, setSplitWays] = useState(1);
   const [payMode, setPayMode] = useState<"share" | "full">("share");
@@ -63,7 +65,7 @@ export function GuestPaymentModal({
   useEffect(() => {
     if (!open) return;
     let live = true;
-    setMethod("wallet");
+    setMethod("bank");
     setTipPercent(0);
     const defaultWays = Math.min(4, Math.max(1, session?.guests.length ?? 1));
     setSplitWays(defaultWays);
@@ -154,12 +156,12 @@ export function GuestPaymentModal({
                 {shareCards.map((card) => (
                   <div key={card.key} className="rounded-xl border border-rule bg-paper-raised p-2.5 text-center">
                     <span
-                      className="mx-auto flex size-7 items-center justify-center rounded-full text-[11px] font-black text-white"
+                      className="mx-auto flex size-7 items-center justify-center rounded-full text-xs font-black text-white"
                       style={{ background: card.color }}
                     >
                       {card.initials}
                     </span>
-                    <p className="mt-1 truncate text-[10px] font-bold uppercase tracking-wider text-ink-faint">{card.name}</p>
+                    <p className="mt-1 truncate text-caption font-bold uppercase tracking-wider text-ink-faint">{card.name}</p>
                     <p className="tnum text-sm font-black text-ink">{formatMoney(card.share)}</p>
                   </div>
                 ))}
@@ -221,7 +223,7 @@ export function GuestPaymentModal({
             </div>
           </div>
 
-          {paymentQr && ["wallet", "esewa", "khalti"].includes(method) && (
+          {paymentQr && ["bank", "wallet", "esewa", "khalti"].includes(method) && (
             <div className="flex items-center gap-4 rounded-xl border border-rule p-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={paymentQr} alt="Wallet payment QR" className="size-24 shrink-0" />
@@ -255,9 +257,14 @@ export function GuestPaymentModal({
             className="w-full"
             disabled={!demoMode || busy || payBase <= 0}
             onClick={() => {
+              if (paymentLock.current) return;
+              paymentLock.current = true;
+              const fingerprint = JSON.stringify({orderId:order.id,method,payBase,tipAmount,splitWays,payMode,email});
+              if (paymentRequest.current?.fingerprint!==fingerprint) paymentRequest.current={fingerprint,id:crypto.randomUUID()};
               setBusy(true);
               void api
                 .post<GuestPayResult>(`guest/${token}/pay`, {
+                  requestId: paymentRequest.current.id,
                   orderId: order.id,
                   method,
                   amount: payBase,
@@ -270,9 +277,9 @@ export function GuestPaymentModal({
                   guestName: currentGuest?.name ?? "",
                   email: email.trim(),
                 })
-                .then((result) => onPaid(result))
+                .then((result) => { paymentRequest.current=null; onPaid(result); })
                 .catch((error) => toast(errorMessage(error), "late"))
-                .finally(() => setBusy(false));
+                .finally(() => { paymentLock.current=false; setBusy(false); });
             }}
           >
             {busy ? <Spinner className="size-4" /> : <Icon name="wallet" className="size-5" />}
@@ -390,7 +397,7 @@ export function GuestReceiptAndReview({
 
           {/* Email digital receipt */}
           <div className="rounded-xl border border-rule bg-paper p-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-ink-faint">Digital receipt via email</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-ink-faint">Digital receipt via email</p>
             {emailSentTo ? (
               <p className="mt-1 text-xs font-bold text-ok">Sent to {emailSentTo} ✓</p>
             ) : (
@@ -436,7 +443,7 @@ export function GuestReceiptAndReview({
                       onClick={() =>
                         setTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]))
                       }
-                      className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                      className={`rounded-full border px-2.5 py-1 text-xs font-bold ${
                         active ? "border-ember-500 bg-ember-500 text-white" : "border-rule bg-paper-raised text-ink-soft"
                       }`}
                     >
@@ -454,7 +461,7 @@ export function GuestReceiptAndReview({
                   </Button>
                 </div>
               )}
-              {reviewSaved && <p className="mt-2 text-[11px] font-bold text-ok">Feedback recorded — thank you!</p>}
+              {reviewSaved && <p className="mt-2 text-xs font-bold text-ok">Feedback recorded — thank you!</p>}
             </div>
           )}
 

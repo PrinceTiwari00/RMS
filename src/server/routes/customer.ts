@@ -6,6 +6,9 @@
  * to exactly one table and can only touch that table's open session/ticket.
  */
 import { publicRoute, route, created, badRequest } from "@/server/router";
+import { NextResponse } from "next/server";
+import { approvedGuestRoute } from "@/server/guest-access";
+import { requestVisit, visitAccess, visitCookieName } from "@/server/table-visits";
 import {
   cfdView,
   createQrToken,
@@ -15,6 +18,7 @@ import {
   guestJoinSession,
   guestOrder,
   guestView,
+  guestVisitState,
   paidBreakdown,
   payGuestOrder,
   qrStickers,
@@ -32,6 +36,7 @@ import {
   getQuizMatchView,
   getReviewForOrder,
   getTableServiceRequests,
+  getFulfilledTableRequests,
   lookupOrLinkLoyalty,
   redeemLoyaltyReward,
   startOrJoinQuiz,
@@ -39,18 +44,29 @@ import {
   submitQuizAnswer,
 } from "@/server/engagement";
 import { getSettings } from "@/server/settings";
+import { getTables } from "@/server/floor";
 import { arr, bool, int, num, oneOf, optStr, q, qBool, required, str } from "@/server/coerce";
 import { requireOrder } from "@/server/orders";
 import { priceOrder, tipSuggestions } from "@/domain/pricing";
 import { cashSuggestions, TENDER_METHODS } from "@/domain/checkout";
 import { isDemoMode } from "@/lib/session";
 
-const GUEST_TENDERS = ["wallet", "esewa", "khalti", "card"] as const;
+const GUEST_TENDERS = ["bank", "wallet", "esewa", "khalti", "card"] as const;
 
 // ------------------------------------------------------------- guest QR session
-publicRoute("GET", "guest/:token", async ({ params, query }) => {
+publicRoute("GET", "guest/:token/visit", ({ params, guestCredential }) => visitAccess(params.token, guestCredential));
+publicRoute("POST", "guest/:token/visit", ({ params, body, guestCredential, ip }) => {
+  const result = requestVisit(params.token, { name: str(body, "name"), partySize: num(body, "partySize", 1) }, guestCredential, ip);
+  const response = NextResponse.json(result.access, { status: 201 });
+  response.cookies.set(visitCookieName(params.token), result.credential, {
+    httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production" && process.env.RMS_ENV !== "demo",
+    path: "/", maxAge: 12 * 60 * 60,
+  });
+  return response;
+});
+approvedGuestRoute("GET", "guest/:token", async ({ params, query }) => {
   recordScan(params.token);
-  const view = await guestView(params.token);
+  const view = await guestView(params.token, "", q(query, "order") || null);
   const settings = view.settings;
   return {
     ...view,
@@ -67,11 +83,12 @@ publicRoute("GET", "guest/:token", async ({ params, query }) => {
 });
 
 /** Live status of the guest's ticket, session, prep countdown, and waiter calls. */
-publicRoute("GET", "guest/:token/status", ({ params }) => {
+approvedGuestRoute("GET", "guest/:token/status", ({ params, query }) => {
   const resolved = requireToken(params.token);
-  const session = resolved.tableId ? getActiveSession(resolved.tableId) : null;
-  const order = guestOrder(params.token, true);
-  const activeRequests = resolved.tableId ? getTableServiceRequests(resolved.tableId) : [];
+  const visit = guestVisitState(params.token, q(query, "order") || null);
+  const { session, order, orderingAllowed, closedReason } = visit;
+  const activeRequests = orderingAllowed && resolved.tableId ? getTableServiceRequests(resolved.tableId) : [];
+  const fulfilledRequests = resolved.tableId && (session?.id ?? order?.sessionId) ? getFulfilledTableRequests(resolved.tableId, (session?.id ?? order?.sessionId)!) : [];
 
   if (!order) {
     return {
@@ -79,11 +96,14 @@ publicRoute("GET", "guest/:token/status", ({ params }) => {
       stage: "idle",
       session,
       activeRequests,
+      fulfilledRequests,
       estimatedRemainingSeconds: 0,
       estimatedTotalSeconds: 0,
       paidAmount: 0,
       remainingDue: 0,
       review: null,
+      orderingAllowed,
+      closedReason,
     };
   }
 
@@ -107,23 +127,26 @@ publicRoute("GET", "guest/:token/status", ({ params }) => {
     stage,
     session,
     activeRequests,
+    fulfilledRequests,
     estimatedRemainingSeconds: prep.remainingSeconds,
     estimatedTotalSeconds: prep.totalSeconds,
     paidAmount,
     remainingDue,
     review,
+    orderingAllowed,
+    closedReason,
   };
 });
 
 /** Multi-guest join: Aman, Riya, etc. join the same live table session. */
-publicRoute("POST", "guest/:token/join", ({ params, body }) =>
+approvedGuestRoute("POST", "guest/:token/join", ({ params, body }) =>
   guestJoinSession(params.token, {
     name: str(body, "name", ""),
     guestId: optStr(body, "guestId") ?? null,
   }),
 );
 
-publicRoute("POST", "guest/:token/order", ({ params, body }) => {
+approvedGuestRoute("POST", "guest/:token/order", ({ params, body }) => {
   const lines = arr(body, "lines").map((entry) => {
     const line = entry as Record<string, unknown>;
     return {
@@ -137,11 +160,13 @@ publicRoute("POST", "guest/:token/order", ({ params, body }) => {
   return submitGuestOrder(params.token, lines, {
     guestId: optStr(body, "guestId") ?? null,
     guestName: optStr(body, "guestName") ?? "",
+    orderId: optStr(body, "orderId") ?? null,
+    requestId: optStr(body, "requestId"),
   });
 });
 
 /** Call waiter or quick request (Water, Napkins, Bill, Cutlery). */
-publicRoute("POST", "guest/:token/help", ({ params, body }) =>
+approvedGuestRoute("POST", "guest/:token/help", ({ params, body }) =>
   created(
     guestCallWaiter(params.token, {
       requestType: str(body, "requestType", "call_waiter"),
@@ -153,14 +178,16 @@ publicRoute("POST", "guest/:token/help", ({ params, body }) =>
 );
 
 /** Pay from the phone (full or split share). Cash and comp are refused. */
-publicRoute("POST", "guest/:token/pay", ({ params, body }) => {
-  const method = oneOf(str(body, "method", "wallet"), GUEST_TENDERS, "wallet");
+approvedGuestRoute("POST", "guest/:token/pay", ({ params, body }) => {
+  const method = str(body, "method", "bank");
+  if (!(GUEST_TENDERS as readonly string[]).includes(method)) throw badRequest("Choose Bank / Online, or pay cash with staff");
   const orderId = str(body, "orderId");
   const order = orderId ? requireOrder(orderId) : guestOrder(params.token);
   if (!order) throw badRequest("There is no open ticket for this table");
   return payGuestOrder(params.token, order.id, {
     method,
-    amount: num(body, "amount") || undefined,
+    requestId: optStr(body, "requestId"),
+    amount: body.amount === undefined ? undefined : num(body, "amount"),
     tip: num(body, "tip", 0),
     label: optStr(body, "label"),
     guestId: optStr(body, "guestId") ?? null,
@@ -170,7 +197,7 @@ publicRoute("POST", "guest/:token/pay", ({ params, body }) => {
 });
 
 /** The amount due (accounting for any split payments already made) and tip ladder. */
-publicRoute("GET", "guest/:token/due", ({ params }) => {
+approvedGuestRoute("GET", "guest/:token/due", ({ params }) => {
   const order = guestOrder(params.token);
   if (!order) return { due: 0, total: 0, paidAmount: 0, suggestions: [], tips: [] };
   const settings = getSettings();
@@ -199,7 +226,7 @@ publicRoute("GET", "guest/:token/due", ({ params }) => {
 });
 
 /** Send PAID digital receipt via email. */
-publicRoute("POST", "guest/:token/receipt-email", ({ params, body }) => {
+approvedGuestRoute("POST", "guest/:token/receipt-email", ({ params, body }) => {
   const resolved = requireToken(params.token);
   const orderId = str(body, "orderId");
   const order = orderId ? requireOrder(orderId) : guestOrder(params.token, true);
@@ -212,7 +239,7 @@ publicRoute("POST", "guest/:token/receipt-email", ({ params, body }) => {
 });
 
 /** 1-tap 5-star review tied to the order ID. */
-publicRoute("POST", "guest/:token/review", ({ params, body }) => {
+approvedGuestRoute("POST", "guest/:token/review", ({ params, body }) => {
   const resolved = requireToken(params.token);
   const orderId = str(body, "orderId");
   const order = orderId ? requireOrder(orderId) : guestOrder(params.token, true);
@@ -229,7 +256,7 @@ publicRoute("POST", "guest/:token/review", ({ params, body }) => {
 });
 
 // ------------------------------------------------------------------ Loyalty
-publicRoute("POST", "guest/:token/loyalty", ({ params, body }) => {
+approvedGuestRoute("POST", "guest/:token/loyalty", ({ params, body }) => {
   requireToken(params.token);
   return lookupOrLinkLoyalty({
     phone: optStr(body, "phone"),
@@ -239,13 +266,13 @@ publicRoute("POST", "guest/:token/loyalty", ({ params, body }) => {
   });
 });
 
-publicRoute("POST", "guest/:token/loyalty/redeem", ({ params, body }) => {
+approvedGuestRoute("POST", "guest/:token/loyalty/redeem", ({ params, body }) => {
   requireToken(params.token);
   return redeemLoyaltyReward(required(body, "accountId", "Loyalty account"));
 });
 
 // ------------------------------------------------------------------ Spice Quiz
-publicRoute("GET", "guest/:token/quiz", ({ params, query }) => {
+approvedGuestRoute("GET", "guest/:token/quiz", ({ params, query }) => {
   const resolved = requireToken(params.token);
   if (!resolved.tableId) return { match: null };
   const matchId = q(query, "matchId");
@@ -257,7 +284,7 @@ publicRoute("GET", "guest/:token/quiz", ({ params, query }) => {
   return { match: activeQuizForTable(resolved.tableId, session?.id ?? null) };
 });
 
-publicRoute("POST", "guest/:token/quiz/join", ({ params, body }) => {
+approvedGuestRoute("POST", "guest/:token/quiz/join", ({ params, body }) => {
   const resolved = requireToken(params.token);
   if (!resolved.tableId) throw badRequest("This QR code is not assigned to a table");
   const session = getActiveSession(resolved.tableId);
@@ -274,7 +301,7 @@ publicRoute("POST", "guest/:token/quiz/join", ({ params, body }) => {
   });
 });
 
-publicRoute("POST", "guest/:token/quiz/answer", ({ params, body }) => {
+approvedGuestRoute("POST", "guest/:token/quiz/answer", ({ params, body }) => {
   requireToken(params.token);
   return submitQuizAnswer({
     matchId: required(body, "matchId", "Match"),
@@ -284,7 +311,7 @@ publicRoute("POST", "guest/:token/quiz/answer", ({ params, body }) => {
   });
 });
 
-publicRoute("POST", "guest/:token/quiz/next", ({ params, body }) => {
+approvedGuestRoute("POST", "guest/:token/quiz/next", ({ params, body }) => {
   requireToken(params.token);
   return {
     match: advanceQuizRound(required(body, "matchId", "Match"), optStr(body, "participantId") ?? null),
@@ -303,6 +330,7 @@ route("GET", "qr-tokens", "admin.settings", async ({ query }) => ({
   tokens: getQrTokens(),
   stickers: qBool(query, "stickers") ? await qrStickers(q(query, "baseUrl")) : [],
   enabled: getSettings().qrOrderingEnabled,
+  missingTables: getTables().filter(table => !getQrTokens().some(token => token.tableId === table.id && token.isActive)).map(table => ({ id: table.id, label: table.label })),
 }));
 
 route("POST", "qr-tokens", "admin.settings", ({ body, user }) =>

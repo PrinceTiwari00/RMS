@@ -6,10 +6,14 @@
  * live ticket are always derived (lines + discounts + current tax settings);
  * the stored money columns are the frozen snapshot written when the check closes.
  */
+import { notifyKitchenOrder } from "@/server/notifications";
 import { all, get, run, tx, uuid } from "@/db/client";
-import { badRequest, notFound } from "@/server/router";
+import { badRequest, conflict, forbidden, notFound } from "@/server/router";
+import { can } from "@/domain/permissions";
+import { verifyManagerPin } from "@/server/staff";
 import { getSettings, stationName } from "@/server/settings";
 import { validateModifierSelection } from "@/server/menu";
+import { assertStock, stockLink, whole, deductSellableStock, resizePostedStock } from "@/server/sellable-stock";
 import { audit } from "@/server/audit";
 import { priceOrder, resolveDiscount } from "@/domain/pricing";
 import { canBump, initialKdsStatus, urgency } from "@/domain/kds";
@@ -54,6 +58,10 @@ interface OrderRow {
 }
 
 interface LineRow {
+  requires_preparation: number;
+  stock_item_id: string | null;
+  stock_units_per_sale: number;
+  stock_deducted: number;
   id: string;
   order_id: string;
   menu_item_id: string | null;
@@ -71,6 +79,10 @@ interface LineRow {
   sent_at: string | null;
   ready_at: string | null;
   bumped_at: string | null;
+  picked_up_at: string | null;
+  picked_up_by: string | null;
+  served_at: string | null;
+  served_by: string | null;
 }
 
 interface LineModifierRow {
@@ -132,6 +144,7 @@ function mapLine(row: LineRow, modifiers: LineModifierRow[]): OrderLine {
     seat: row.seat,
     note: row.note,
     kdsStatus: row.kds_status as KdsStatus,
+    requiresPreparation: Boolean(row.requires_preparation),
     urgency: urgency(row.kds_status as KdsStatus, row.course, minutesElapsed),
     isVoid,
     voidReason: row.void_reason,
@@ -139,18 +152,23 @@ function mapLine(row: LineRow, modifiers: LineModifierRow[]): OrderLine {
     sentAt: row.sent_at,
     readyAt: row.ready_at,
     bumpedAt: row.bumped_at,
+    pickedUpAt: row.picked_up_at ?? null,
+    pickedUpBy: row.picked_up_by ?? null,
+    servedAt: row.served_at ?? null,
+    servedBy: row.served_by ?? null,
     minutesElapsed,
     modifiers: lineModifiers,
   };
 }
 
 function loadTenders(orderId: string): Tender[] {
-  return all<{ id: string; method: string; amount: number; tip: number; label: string; auth_code: string | null; last4: string | null; status: string; created_at: string }>(
-    "SELECT * FROM payments WHERE order_id = ? ORDER BY created_at",
+  return all<{ id: string; method: string; payment_category: "cash" | "bank" | null; amount: number; tip: number; label: string; auth_code: string | null; last4: string | null; status: string; created_at: string }>(
+    "SELECT * FROM payments WHERE order_id = ? ORDER BY created_at,rowid",
     orderId,
   ).map((row) => ({
     id: row.id,
     method: row.method as Tender["method"],
+    paymentCategory: row.payment_category,
     amount: row.amount,
     tip: row.tip,
     label: row.label,
@@ -285,6 +303,9 @@ export interface CreateOrderInput {
 }
 
 export function createOrder(input: CreateOrderInput, actor?: SessionUser | null): OrderSnapshot {
+  if (get<{ status: string }>("SELECT status FROM business_days WHERE business_date = ?", businessDateNow())?.status === "closed") {
+    throw conflict("The business day is closed. New tickets must use the next open business day.");
+  }
   const channel = (ORDER_CHANNELS as readonly string[]).includes(input.channel ?? "") ? (input.channel as string) : "dine_in";
   const guests = Math.max(1, Math.round(Number(input.guests ?? 1)));
   const id = uuid();
@@ -301,7 +322,7 @@ export function createOrder(input: CreateOrderInput, actor?: SessionUser | null)
     channel,
     guests,
     input.qrToken ?? null,
-    input.sessionId ?? null,
+    input.sessionId ?? (input.tableId ? get<{ id: string }>("SELECT id FROM table_sessions WHERE table_id=? AND status='active' ORDER BY opened_at DESC LIMIT 1", input.tableId)?.id : null) ?? null,
     input.guestId ?? null,
     approvalStatus,
     input.guestName ?? "",
@@ -324,18 +345,92 @@ export interface AddLineInput {
   holdForApproval?: boolean;
 }
 
+/** Cancel an unpaid ticket while retaining its record and any kitchen voids. */
+export function cancelOrder(orderId: string, reason: string, actor: SessionUser, managerPin?: string): OrderSnapshot {
+  if (!can(actor.permissions, "pos.open")) throw forbidden("missing permission: pos.open");
+  const explanation = String(reason ?? "").trim();
+  if (explanation.length < 3 || explanation.length > 280) throw badRequest("Enter a cancellation reason between 3 and 280 characters");
+  const result = tx(() => {
+    const order = requireOrder(orderId);
+    if (order.status === "closed" || order.tenders.length) throw conflict("This ticket has a payment. Use the payment/refund workflow instead of cancellation.");
+    if (order.status === "voided") return order;
+    const sent = Boolean(order.sentAt || order.items.some((line) => line.sentAt));
+    let approver: SessionUser | null = null;
+    if (sent) {
+      const settings = getSettings();
+      approver = can(actor.permissions, "admin.users") || (!settings.managerPinForVoid && can(actor.permissions, "pos.void"))
+        ? actor : verifyManagerPin(managerPin ?? "");
+    }
+    const stamp = nowStamp();
+    for (const line of order.activeItems) {
+      resizePostedStock(line.id, 0, actor);
+      if (line.sentAt) {
+        run("INSERT INTO voids (id,order_id,order_item_id,item_name,amount,reason,voided_by,created_at,business_date) VALUES (?,?,?,?,?,?,?,?,?)", uuid(), order.id, line.id, line.name, line.lineTotal, explanation, approver?.id ?? actor.id, stamp, order.businessDate ?? businessDateNow());
+      }
+    }
+    run("UPDATE order_items SET is_void=1,void_reason=?,kds_status='READY' WHERE order_id=? AND is_void=0", explanation, order.id);
+    run("UPDATE orders SET status='voided',closed_at=? WHERE id=? AND status IN ('open','sent')", stamp, order.id);
+    if (order.tableId && !get("SELECT id FROM orders WHERE table_id=? AND status IN ('open','sent')", order.tableId)) {
+      run("UPDATE tables SET status=?,guests=0,server_id=NULL,seated_at=NULL WHERE id=?", sent ? "dirty" : "available", order.tableId);
+      run("UPDATE table_sessions SET status='closed',closed_at=? WHERE table_id=? AND status='active'", stamp, order.tableId);
+      run("UPDATE service_requests SET status='resolved',resolved_at=COALESCE(resolved_at,?) WHERE table_id=? AND status!='resolved'", stamp, order.tableId);
+    }
+    audit(actor, "pos.cancel", "order", order.id, `Ticket #${order.checkNumber ?? ""}: ${explanation}${approver ? `; approved by ${approver.name}` : ""}`);
+    return requireOrder(orderId);
+  });
+  emitEvent("order.updated", { orderId, tableId: result.tableId });
+  emitEvent("kds.updated", { orderId, tableId: result.tableId });
+  emitEvent("floor.updated", { tableId: result.tableId });
+  emitEvent("session.updated", { tableId: result.tableId });
+  return result;
+}
+
+/** Staff POS creation owns seating and the ticket in one atomic operation. */
+export function createStaffOrder(input: CreateOrderInput, actor: SessionUser): OrderSnapshot {
+  const guests = Number(input.guests ?? 1);
+  if (!Number.isInteger(guests) || guests < 1) throw badRequest("Guests must be a positive whole number");
+  const channel = input.channel ?? "dine_in";
+  if (!["dine_in", "takeout", "delivery"].includes(channel)) throw badRequest("Choose dine-in, takeaway or delivery");
+  if (input.tableId && channel !== "dine_in") throw badRequest("Only dine-in tickets can occupy a table");
+  const created = tx(() => {
+    if (input.tableId) {
+      const table = get<{ label: string; status: string; capacity: number }>("SELECT label, status, capacity FROM tables WHERE id = ?", input.tableId);
+      if (!table) throw notFound("Table not found");
+      if (table.status !== "available" && table.status !== "seated") throw conflict(`Table ${table.label} is ${table.status}. Choose an available table.`);
+      if (get("SELECT id FROM orders WHERE table_id = ? AND status IN ('open','sent')", input.tableId)) throw conflict(`Table ${table.label} already has an active ticket. Open that ticket instead.`);
+      if (guests > table.capacity) throw badRequest(`Table ${table.label} seats ${table.capacity}; choose a larger table for ${guests} guests`);
+      run("UPDATE tables SET status = 'seated', guests = ?, server_id = ?, seated_at = COALESCE(seated_at, ?) WHERE id = ?", guests, input.serverId ?? actor.id, nowStamp(), input.tableId);
+    }
+    return createOrder({ ...input, guests, channel }, actor);
+  });
+  if (created.tableId) emitEvent("floor.updated", { tableId: created.tableId });
+  return created;
+}
+
+/** A failed item must roll back the entire submitted batch and its modifiers. */
+export function addLines(orderId: string, lines: AddLineInput[], actor?: SessionUser | null): OrderSnapshot {
+  if (!lines.length || lines.length > 100) throw badRequest("Submit between 1 and 100 ticket lines");
+  return tx(() => {
+    let order = requireOrder(orderId);
+    const before = new Set(order.items.map(line => line.id));
+    for (const line of lines) order = addLine(orderId, line, actor);
+    if (order.status === "sent") notifyKitchenOrder(order, order.activeItems.filter(line => !before.has(line.id) && line.kdsStatus !== "HOLD"), order.items.at(-1)!.id);
+    return order;
+  });
+}
+
 export function addLine(orderId: string, input: AddLineInput, actor?: SessionUser | null): OrderSnapshot {
   const order = requireOrder(orderId);
-  if (order.status === "closed") throw badRequest("That check is already closed");
+  if (order.status === "closed" || order.status === "voided") throw badRequest("That ticket is no longer active");
 
-  const item = get<{ id: string; name: string; price: number; course: string; station: string; category_id: string | null; is_available: number }>(
-    "SELECT id, name, price, course, station, category_id, is_available FROM menu_items WHERE id = ?",
+  const item = get<{ id: string; name: string; price: number; course: string; station: string; category_id: string | null; is_available: number; requires_preparation: number }>(
+    "SELECT id, name, price, course, station, category_id, is_available, requires_preparation FROM menu_items WHERE id = ?",
     input.menuItemId,
   );
   if (!item) throw notFound("Menu item not found");
   if (!item.is_available) throw badRequest(`${item.name} is 86'd — it is not available right now`);
 
-  const quantity = Math.max(1, Math.round(Number(input.quantity ?? 1)));
+  const quantity = whole(Number(input.quantity ?? 1), "Sale quantity", 1);
   if (!Number.isFinite(quantity)) throw badRequest("Quantity must be a positive number");
 
   const resolved = validateModifierSelection(item.id, input.modifiers ?? []);
@@ -347,11 +442,13 @@ export function addLine(orderId: string, input: AddLineInput, actor?: SessionUse
 
   tx(() => {
     const initialKds = input.holdForApproval ? "HOLD" : "PENDING";
+    const stock = stockLink(item.id);
+    assertStock(stock?.inventory_item_id ?? null, stock?.units_per_sale ?? 1, quantity, "", stock?.sale_unit);
     const lineSentAt = input.holdForApproval ? null : order.sentAt ?? null;
     run(
       `INSERT INTO order_items (id, order_id, menu_item_id, name_snapshot, quantity, price_at_time, course,
-         station, seat, note, kds_status, is_void, created_at, sent_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+         station, seat, note, kds_status, is_void, created_at, sent_at, requires_preparation)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
       lineId,
       orderId,
       item.id,
@@ -365,7 +462,10 @@ export function addLine(orderId: string, input: AddLineInput, actor?: SessionUse
       initialKds,
       stamp,
       lineSentAt,
+      item.requires_preparation,
     );
+    run("UPDATE order_items SET stock_item_id = ?, stock_units_per_sale = ? WHERE id = ?", stock?.inventory_item_id ?? null, stock?.units_per_sale ?? 1, lineId);
+    if (order.status === "sent" && !input.holdForApproval) deductSellableStock(orderId, actor ?? null, [lineId]);
     for (const modifier of resolved) {
       run(
         `INSERT INTO order_item_modifiers (id, order_item_id, modifier_id, group_name, name_snapshot, price_at_time)
@@ -383,7 +483,7 @@ export function addLine(orderId: string, input: AddLineInput, actor?: SessionUse
     } else if (order.sentAt) {
       // A line added to a ticket that is already on the pass routes immediately
       // (entrees wait for the next fire so the table still lands together).
-      run("UPDATE order_items SET kds_status = ? WHERE id = ?", initialKdsStatus(item.course), lineId);
+      run("UPDATE order_items SET kds_status = ?, ready_at = ? WHERE id = ?", item.requires_preparation ? initialKdsStatus(item.course) : "READY", item.requires_preparation ? null : stamp, lineId);
     }
   });
   void actor;
@@ -396,16 +496,21 @@ export function updateLine(
   orderId: string,
   lineId: string,
   patch: { quantity?: number; note?: string; seat?: number; modifiers?: string[] },
+  actor: SessionUser | null = null,
 ): OrderSnapshot {
   const line = get<LineRow>("SELECT * FROM order_items WHERE id = ? AND order_id = ?", lineId, orderId);
   if (!line) throw notFound("Ticket line not found");
   if (line.is_void) throw badRequest("A voided line cannot be edited");
   const order = requireOrder(orderId);
-  if (order.status === "closed") throw badRequest("That check is already closed");
+  if (order.status === "closed" || order.status === "voided") throw badRequest("That ticket is no longer active");
   if (line.sent_at && patch.modifiers) throw badRequest("Modifiers are locked once the item has gone to the kitchen");
 
-  const quantity = patch.quantity !== undefined ? Math.max(1, Math.round(Number(patch.quantity))) : line.quantity;
+  const quantity = patch.quantity !== undefined ? whole(Number(patch.quantity), "Sale quantity", 1) : line.quantity;
+  if (quantity !== line.quantity && (line.picked_up_at || line.served_at)) throw badRequest("This item has already been collected. Add another line for additional items");
+  if (quantity > line.quantity && line.requires_preparation && line.kds_status === "READY") throw badRequest("This food is already ready. Add another line so the extra quantity reaches the kitchen");
   tx(() => {
+    if (line.stock_deducted) resizePostedStock(lineId, quantity, actor);
+    else assertStock(line.stock_item_id, line.stock_units_per_sale, quantity, lineId);
     run(
       "UPDATE order_items SET quantity = ?, note = ?, seat = ? WHERE id = ?",
       quantity,
@@ -442,11 +547,12 @@ export function removeLine(orderId: string, lineId: string, reason: string, acto
   const line = get<LineRow>("SELECT * FROM order_items WHERE id = ? AND order_id = ?", lineId, orderId);
   if (!line) throw notFound("Ticket line not found");
   const order = requireOrder(orderId);
-  if (order.status === "closed") throw badRequest("That check is already closed");
+  if (order.status === "closed" || order.status === "voided") throw badRequest("That ticket is no longer active");
   if (line.is_void) return order;
 
   if (!line.sent_at) {
     tx(() => {
+      resizePostedStock(lineId, 0, actor ?? null);
       run("DELETE FROM order_item_modifiers WHERE order_item_id = ?", lineId);
       run("DELETE FROM order_items WHERE id = ?", lineId);
     });
@@ -455,6 +561,7 @@ export function removeLine(orderId: string, lineId: string, reason: string, acto
 
   const amount = lineTotalOf(lineId);
   tx(() => {
+    resizePostedStock(lineId, 0, actor ?? null);
     run("UPDATE order_items SET is_void = 1, void_reason = ?, kds_status = 'READY' WHERE id = ?", reason || "Removed by staff", lineId);
     run(
       `INSERT INTO voids (id, order_id, order_item_id, item_name, amount, reason, voided_by, created_at, business_date)
@@ -506,15 +613,18 @@ export function sendToKitchen(orderId: string, actor: SessionUser | null, option
       orderId,
     ).changes;
     if (!changed) throw badRequest("That ticket has already been sent");
+    deductSellableStock(orderId, actor);
     for (const line of order.activeItems) {
-      const nextKds = fireAll ? "PENDING" : initialKdsStatus(line.course);
+      const nextKds = !line.requiresPreparation ? "READY" : fireAll ? "PENDING" : initialKdsStatus(line.course);
       run(
-        "UPDATE order_items SET kds_status = ?, sent_at = COALESCE(sent_at, ?) WHERE id = ? AND kds_status = 'PENDING' AND sent_at IS NULL",
+        "UPDATE order_items SET kds_status = ?, sent_at = COALESCE(sent_at, ?), ready_at = ? WHERE id = ? AND kds_status IN ('PENDING','HOLD') AND sent_at IS NULL",
         nextKds,
         stamp,
+        line.requiresPreparation ? null : stamp,
         line.id,
       );
     }
+    notifyKitchenOrder(order, order.activeItems, "initial");
     // Any line added before the send but already stamped keeps its status.
     run("UPDATE order_items SET sent_at = COALESCE(sent_at, ?) WHERE order_id = ?", stamp, orderId);
     if (order.tableId) {
@@ -524,8 +634,8 @@ export function sendToKitchen(orderId: string, actor: SessionUser | null, option
         order.tableId,
       );
     }
+    audit(actor, "pos.send", "order", orderId, `${order.activeItems.length} line(s) to the kitchen`);
   });
-  audit(actor, "pos.send", "order", orderId, `${order.activeItems.length} line(s) to the kitchen`);
   const updated = requireOrder(orderId);
   emitEvent("order.approved", { orderId, tableId: updated.tableId, sessionId: updated.sessionId });
   emitEvent("kds.updated", { orderId, tableId: updated.tableId });
@@ -554,12 +664,15 @@ export function approveOrder(orderId: string, actor: SessionUser | null): OrderS
       orderId,
     );
     run(
-      "UPDATE order_items SET kds_status = 'PENDING', sent_at = COALESCE(sent_at, ?) WHERE order_id = ? AND kds_status = 'HOLD'",
+      "UPDATE order_items SET kds_status = CASE WHEN requires_preparation=1 THEN 'PENDING' ELSE 'READY' END, sent_at = COALESCE(sent_at, ?), ready_at = CASE WHEN requires_preparation=0 THEN ? ELSE ready_at END WHERE order_id = ? AND kds_status = 'HOLD'",
+      stamp,
       stamp,
       orderId,
     );
+    deductSellableStock(orderId, actor);
+    notifyKitchenOrder(order, order.activeItems.filter(line => line.kdsStatus === "HOLD"), `approval:${order.items.at(-1)?.id}`);
+    audit(actor, "pos.approve", "order", orderId, `QR ticket #${order.checkNumber ?? ""} sent to kitchen`);
   });
-  audit(actor, "pos.approve", "order", orderId, `QR ticket #${order.checkNumber ?? ""} sent to kitchen`);
   const updated = requireOrder(orderId);
   emitEvent("order.approved", { orderId, tableId: updated.tableId, sessionId: updated.sessionId });
   emitEvent("kds.updated", { orderId, tableId: updated.tableId });
@@ -591,7 +704,7 @@ export interface DiscountInput {
 
 export function applyDiscount(orderId: string, input: DiscountInput, actor: SessionUser | null, approver: SessionUser | null = null): OrderSnapshot {
   const order = requireOrder(orderId);
-  if (order.status === "closed") throw badRequest("That check is already closed");
+  if (order.status === "closed" || order.status === "voided") throw badRequest("That ticket is no longer active");
   const base = input.lineId ? lineTotalOf(input.lineId) : order.subtotal;
   const amount = resolveDiscount(base, input.kind, input.value);
   if (amount <= 0) throw badRequest("Discount must be greater than zero");
@@ -634,6 +747,7 @@ export function updateOrderMeta(
 ): OrderSnapshot {
   const row = get<OrderRow>(`${ORDER_SELECT} WHERE o.id = ?`, orderId);
   if (!row) throw notFound("Ticket not found");
+  if (row.status === "closed" || row.status === "voided") throw badRequest("That ticket is no longer active");
   run(
     "UPDATE orders SET guests = ?, note = ?, guest_name = ?, channel = ? WHERE id = ?",
     patch.guests !== undefined ? Math.max(1, Math.round(Number(patch.guests))) : row.guests,
@@ -648,7 +762,7 @@ export function updateOrderMeta(
 /** Move a ticket to another table (both must allow it). */
 export function transferOrder(orderId: string, toTableId: string, actor: SessionUser | null): OrderSnapshot {
   const order = requireOrder(orderId);
-  if (order.status === "closed") throw badRequest("A closed check cannot be moved");
+  if (order.status === "closed" || order.status === "voided") throw badRequest("A closed or cancelled ticket cannot be moved");
   const target = get<{ id: string; status: string; label: string }>("SELECT id, status, label FROM tables WHERE id = ?", toTableId);
   if (!target) throw notFound("Target table not found");
   if (target.status !== "available") throw badRequest(`Table ${target.label} is ${target.status}`);

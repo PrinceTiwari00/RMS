@@ -8,8 +8,11 @@
 import { all, get, run, tx, uuid } from "@/db/client";
 import { badRequest, notFound } from "@/server/router";
 import { audit } from "@/server/audit";
+import { stockLink, stockBalance } from "@/server/sellable-stock";
+import { allowsStockSale } from "@/domain/stock-receipt";
 import { foodCostPercent, grossMarginPercent } from "@/domain/inventory";
 import { nowStamp } from "@/domain/time";
+import { requiresPreparationByDefault } from "@/domain/preparation";
 import type { Category, MenuItem, ModifierGroup, ModifierOption, SessionUser } from "@/types";
 
 interface CategoryRow {
@@ -38,6 +41,7 @@ interface ItemRow {
   emoji: string;
   is_available: number;
   is_featured: number;
+  requires_preparation: number;
   sort_order: number;
   category_name: string | null;
   units_sold: number | null;
@@ -148,7 +152,14 @@ export function getMenu(options: { includeUnavailable?: boolean; onlyAvailable?:
           }
         : null;
 
+      const link = stockLink(row.id);
+      const balance = link ? stockBalance(link.inventory_item_id) : null;
+      const stockAvailableSales = link && balance ? (allowsStockSale(balance.sale_mode, link.sale_unit) ? Math.floor(balance.available / link.units_per_sale) : 0) : null;
       return {
+        stockItemId: link?.inventory_item_id ?? null,
+        stockUnitsPerSale: link?.units_per_sale ?? 1,
+        saleUnit: link?.sale_unit ?? null,
+        stockAvailableSales,
         id: row.id,
         categoryId: row.category_id,
         categoryName: row.category_name ?? "Uncategorised",
@@ -158,6 +169,7 @@ export function getMenu(options: { includeUnavailable?: boolean; onlyAvailable?:
         cost: row.cost,
         course: row.course as MenuItem["course"],
         station: row.station,
+        requiresPreparation: Boolean(row.requires_preparation),
         allergens: row.allergens,
         prepMinutes: row.prep_minutes,
         spiceLevel: inferredSpice,
@@ -165,7 +177,7 @@ export function getMenu(options: { includeUnavailable?: boolean; onlyAvailable?:
         upsellDiscountPercent: discountPct,
         upsellItem,
         emoji: row.emoji,
-        isAvailable: Boolean(row.is_available),
+        isAvailable: Boolean(row.is_available) && (!balance || (balance.is_active === 1 && balance.tracking_mode === "sellable" && stockAvailableSales! > 0)),
         isFeatured: Boolean(row.is_featured),
         sortOrder: row.sort_order,
         groups: itemGroups,
@@ -173,7 +185,7 @@ export function getMenu(options: { includeUnavailable?: boolean; onlyAvailable?:
         foodCostPercent: foodCostPercent({ price: row.price, cost: row.cost }),
         unitsSold: Number(row.units_sold ?? 0),
       };
-    });
+    }).filter((item) => !options.onlyAvailable || item.isAvailable);
 }
 
 export function getMenuItem(id: string): MenuItem | undefined {
@@ -234,6 +246,7 @@ export function reorderCategories(ids: string[]): void {
 
 // ------------------------------------------------------------------ menu items
 export interface MenuItemInput {
+  requiresPreparation?: boolean;
   name?: string;
   categoryId?: string | null;
   description?: string;
@@ -251,16 +264,17 @@ export interface MenuItemInput {
 }
 
 export function createMenuItem(input: MenuItemInput): MenuItem {
+  if (input.requiresPreparation !== undefined && typeof input.requiresPreparation !== "boolean") throw badRequest("Requires Kitchen Preparation must be true or false");
   const name = String(input.name ?? "").trim();
   if (!name) throw badRequest("Item name is required");
   const price = Math.round(Number(input.price ?? 0));
-  if (!Number.isFinite(price) || price < 0) throw badRequest("Price must be zero or more");
+  if (!Number.isSafeInteger(price) || price < 0) throw badRequest("Price must be zero or more and within the supported amount");
   const id = uuid();
   const sortOrder = Number(scalarMax("SELECT MAX(sort_order) FROM menu_items") ?? -1) + 1;
   run(
     `INSERT INTO menu_items (id, category_id, name, description, price, cost, course, station, allergens,
-       prep_minutes, spice_level, upsell_item_id, upsell_discount_percent, emoji, is_available, is_featured, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       prep_minutes, spice_level, upsell_item_id, upsell_discount_percent, emoji, is_available, is_featured, sort_order, created_at, updated_at, requires_preparation)
+     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     input.categoryId ?? null,
     name,
@@ -279,22 +293,28 @@ export function createMenuItem(input: MenuItemInput): MenuItem {
     sortOrder,
     nowStamp(),
     nowStamp(),
+    (input.requiresPreparation ?? requiresPreparationByDefault(name)) ? 1 : 0,
   );
   refreshItemCost(id);
   return getMenuItem(id)!;
 }
 
 export function updateMenuItem(id: string, patch: MenuItemInput): MenuItem {
+  if (patch.requiresPreparation !== undefined && typeof patch.requiresPreparation !== "boolean") throw badRequest("Requires Kitchen Preparation must be true or false");
   const existing = get<ItemRow>("SELECT * FROM menu_items WHERE id = ?", id);
   if (!existing) throw notFound("Menu item not found");
+  const name = String(patch.name ?? existing.name).trim();
+  const price = patch.price === undefined ? existing.price : Math.round(Number(patch.price));
+  if (!name) throw badRequest("Item name is required");
+  if (!Number.isSafeInteger(price) || price < 0) throw badRequest("Price must be zero or more and within the supported amount");
   run(
     `UPDATE menu_items SET name = ?, category_id = ?, description = ?, price = ?, course = ?, station = ?,
-       allergens = ?, prep_minutes = ?, spice_level = ?, upsell_item_id = ?, upsell_discount_percent = ?, emoji = ?, is_available = ?, is_featured = ?, updated_at = ?
+       allergens = ?, prep_minutes = ?, spice_level = ?, upsell_item_id = ?, upsell_discount_percent = ?, emoji = ?, is_available = ?, is_featured = ?, updated_at = ?, requires_preparation = ?
      WHERE id = ?`,
-    patch.name ?? existing.name,
+    name,
     patch.categoryId !== undefined ? patch.categoryId : existing.category_id,
     patch.description ?? existing.description,
-    patch.price !== undefined ? Math.round(Number(patch.price)) : existing.price,
+    price,
     patch.course ?? existing.course,
     patch.station ?? existing.station,
     patch.allergens ?? existing.allergens,
@@ -308,6 +328,7 @@ export function updateMenuItem(id: string, patch: MenuItemInput): MenuItem {
     patch.isAvailable === undefined ? existing.is_available : patch.isAvailable ? 1 : 0,
     patch.isFeatured === undefined ? existing.is_featured : patch.isFeatured ? 1 : 0,
     nowStamp(),
+    patch.requiresPreparation === undefined ? existing.requires_preparation : patch.requiresPreparation ? 1 : 0,
     id,
   );
   return getMenuItem(id)!;
@@ -323,12 +344,13 @@ export function setAvailability(id: string, isAvailable: boolean, actor: Session
 }
 
 export function deleteMenuItem(id: string): void {
-  const used = Number(
-    scalarMax("SELECT COUNT(*) FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.menu_item_id = ? AND o.status != 'closed'", id) ?? 0,
-  );
-  if (used > 0) throw badRequest("This item is on a live ticket — 86 it instead of deleting");
   tx(() => {
-    run("DELETE FROM recipes WHERE menu_item_id = ?", id);
+    if (get("SELECT id FROM order_items WHERE menu_item_id = ? LIMIT 1", id)) {
+      throw badRequest("This item is used by an existing or historical ticket. Mark it unavailable instead of deleting");
+    }
+    if (get("SELECT menu_item_id FROM recipes WHERE menu_item_id = ? LIMIT 1", id)) {
+      throw badRequest("This item has archived recipe references. Mark it unavailable instead of deleting");
+    }
     run("DELETE FROM menu_items WHERE id = ?", id); // cascades groups + options
   });
 }
@@ -339,18 +361,15 @@ export function reorderItems(ids: string[]): void {
   });
 }
 
-/** Re-derive an item's theoretical portion cost from its bill of materials. */
+/** Refresh a linked sellable cost; retain historical costs for unlinked dishes. */
 export function refreshItemCost(menuItemId: string): number {
-  const cost = Number(
-    scalarMax(
-      `SELECT COALESCE(SUM(r.quantity_required * ii.unit_cost), 0)
-         FROM recipes r JOIN inventory_items ii ON ii.id = r.inventory_item_id
-        WHERE r.menu_item_id = ? AND r.is_modifier = 0`,
-      menuItemId,
-    ) ?? 0,
-  );
-  run("UPDATE menu_items SET cost = ? WHERE id = ?", Math.round(cost), menuItemId);
-  return Math.round(cost);
+  const link = stockLink(menuItemId);
+  if (link) {
+    const cost = Number(get<{ cost: number }>("SELECT unit_cost * ? AS cost FROM inventory_items WHERE id = ?", link.units_per_sale, link.inventory_item_id)?.cost ?? 0);
+    run("UPDATE menu_items SET cost = ? WHERE id = ?", cost, menuItemId);
+    return cost;
+  }
+  return Number(get<{ cost: number }>("SELECT cost FROM menu_items WHERE id = ?", menuItemId)?.cost ?? 0);
 }
 
 // -------------------------------------------------------------- modifier groups

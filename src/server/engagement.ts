@@ -1,6 +1,7 @@
 /**
  * Guest engagement, table sessions, service requests, loyalty, quiz, receipts, and reviews.
  */
+import { notifyStaff } from "@/server/notifications";
 import { all, get, run, tx, uuid } from "@/db/client";
 import { badRequest, notFound } from "@/server/router";
 import { audit } from "@/server/audit";
@@ -172,6 +173,7 @@ export function joinTableGuest(
 export function closeTableSession(tableId: string): void {
   const stamp = nowStamp();
   run("UPDATE table_sessions SET status = 'closed', closed_at = ? WHERE table_id = ? AND status = 'active'", stamp, tableId);
+  run("UPDATE table_visit_requests SET status='expired',note='That visit has ended. Scan again to request a new visit.' WHERE table_id=? AND status='pending'", tableId);
   run("UPDATE service_requests SET status = 'resolved', resolved_at = COALESCE(resolved_at, ?) WHERE table_id = ? AND status != 'resolved'", stamp, tableId);
   emitEvent("session.updated", { tableId });
 }
@@ -192,13 +194,19 @@ interface ServiceRequestRow {
   created_at: string;
   acknowledged_at: string | null;
   resolved_at: string | null;
+  fulfillment_kind: string | null;
+  fulfilled_at: string | null;
+  fulfilled_quantity: number | null;
+  order_item_id: string | null;
+  served_item_name: string | null;
 }
 
 const REQUEST_SELECT = `
-  SELECT sr.*, t.label AS table_label, e.name AS assigned_waiter_name
+  SELECT sr.*, t.label AS table_label, e.name AS assigned_waiter_name, oi.name_snapshot AS served_item_name
     FROM service_requests sr
     LEFT JOIN tables t ON t.id = sr.table_id
-    LEFT JOIN employees e ON e.id = sr.assigned_waiter_id`;
+    LEFT JOIN employees e ON e.id = sr.assigned_waiter_id
+    LEFT JOIN order_items oi ON oi.id = sr.order_item_id`;
 
 function mapServiceRequest(row: ServiceRequestRow): ServiceRequestInfo {
   return {
@@ -217,6 +225,11 @@ function mapServiceRequest(row: ServiceRequestRow): ServiceRequestInfo {
     acknowledgedAt: row.acknowledged_at,
     resolvedAt: row.resolved_at,
     elapsedSeconds: secondsSince(row.created_at),
+    fulfillmentKind: (row.fulfillment_kind as ServiceRequestInfo["fulfillmentKind"]) ?? null,
+    fulfilledAt: row.fulfilled_at ?? null,
+    fulfilledQuantity: row.fulfilled_quantity ?? null,
+    orderItemId: row.order_item_id ?? null,
+    servedItemName: row.served_item_name ?? "Complimentary drinking water",
   };
 }
 
@@ -224,6 +237,15 @@ export function getActiveServiceRequests(): ServiceRequestInfo[] {
   return all<ServiceRequestRow>(
     `${REQUEST_SELECT} WHERE sr.status IN ('open','acknowledged') ORDER BY sr.created_at ASC`,
   ).map(mapServiceRequest);
+}
+
+export function getServiceRequest(id: string): ServiceRequestInfo | null {
+  const row = get<ServiceRequestRow>(`${REQUEST_SELECT} WHERE sr.id=?`, id);
+  return row ? mapServiceRequest(row) : null;
+}
+
+export function getFulfilledTableRequests(tableId: string, sessionId: string): ServiceRequestInfo[] {
+  return all<ServiceRequestRow>(`${REQUEST_SELECT} WHERE sr.table_id=? AND sr.session_id=? AND sr.fulfilled_at IS NOT NULL ORDER BY sr.fulfilled_at DESC`, tableId, sessionId).map(mapServiceRequest);
 }
 
 export function getTableServiceRequests(tableId: string): ServiceRequestInfo[] {
@@ -281,6 +303,7 @@ export function createServiceRequest(input: {
       waiterId,
       stamp,
     );
+    notifyStaff({ kind: "service_request", title: requestType === "bill" ? "Guest requested the bill" : requestType === "water" ? "Water requested" : "Guest needs assistance", message: `${table.label} · ${requestType.replace(/_/g," ")}${input.note ? ` · ${String(input.note).slice(0,200)}` : ""}`, tableId: table.id, key: `service:${id}` });
     if (requestType === "bill" && table.status === "ordered") {
       run("UPDATE tables SET status = 'billed' WHERE id = ?", table.id);
     }
@@ -295,6 +318,7 @@ export function createServiceRequest(input: {
 export function acknowledgeServiceRequest(id: string, actor: SessionUser | null): ServiceRequestInfo {
   const existing = get<ServiceRequestRow>(`${REQUEST_SELECT} WHERE sr.id = ?`, id);
   if (!existing) throw notFound("Service request not found");
+  if (existing.status === "resolved") return mapServiceRequest(existing);
   const stamp = nowStamp();
   run(
     "UPDATE service_requests SET status = 'acknowledged', acknowledged_at = COALESCE(acknowledged_at, ?), assigned_waiter_id = COALESCE(assigned_waiter_id, ?) WHERE id = ?",
@@ -311,6 +335,7 @@ export function acknowledgeServiceRequest(id: string, actor: SessionUser | null)
 export function resolveServiceRequest(id: string, actor: SessionUser | null): ServiceRequestInfo {
   const existing = get<ServiceRequestRow>(`${REQUEST_SELECT} WHERE sr.id = ?`, id);
   if (!existing) throw notFound("Service request not found");
+  if (existing.status === "resolved") return mapServiceRequest(existing);
   const stamp = nowStamp();
   run(
     "UPDATE service_requests SET status = 'resolved', resolved_at = ?, resolved_by = ? WHERE id = ?",

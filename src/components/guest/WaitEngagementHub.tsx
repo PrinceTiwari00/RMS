@@ -139,12 +139,12 @@ export function WaitEngagementHub({
                 ) : isPendingStaff ? (
                   <>
                     <Icon name="clock" className="size-5 text-brand-600" />
-                    <span className="mt-0.5 text-[9px] font-black uppercase text-ink-faint">Queued</span>
+                    <span className="mt-0.5 text-caption font-black uppercase text-ink-faint">Queued</span>
                   </>
                 ) : (
                   <>
                     <span className="tnum text-xl font-black leading-none text-ink">{mm}:{ss}</span>
-                    <span className="mt-0.5 text-[9px] font-bold uppercase tracking-wider text-ink-faint">MIN LEFT</span>
+                    <span className="mt-0.5 text-caption font-bold uppercase tracking-wider text-ink-faint">MIN LEFT</span>
                   </>
                 )}
               </div>
@@ -165,7 +165,7 @@ export function WaitEngagementHub({
               </p>
 
               {/* 3-step stepper */}
-              <div className="mt-2.5 flex items-center gap-3 text-[11px] font-bold">
+              <div className="mt-2.5 flex items-center gap-3 text-xs font-bold">
                 <StepDot active label="Ordered" done={!isPendingStaff} />
                 <span className="h-px w-4 bg-rule" />
                 <StepDot active={stage === "cooking" || isReady} label="Cooking" done={isReady} />
@@ -185,7 +185,7 @@ export function WaitEngagementHub({
           >
             <span className="text-lg" aria-hidden="true">📶</span>
             <span className="text-xs font-extrabold text-ink">WiFi</span>
-            <span className="truncate text-[10px] text-ink-faint">1-tap copy</span>
+            <span className="truncate text-caption text-ink-faint">1-tap copy</span>
           </button>
 
           <button
@@ -195,7 +195,7 @@ export function WaitEngagementHub({
           >
             <span className="text-lg" aria-hidden="true">🎁</span>
             <span className="text-xs font-extrabold text-ink">Rewards</span>
-            <span className="text-[10px] font-bold text-ember-600">+{potentialPoints} pts</span>
+            <span className="text-caption font-bold text-ember-600">+{potentialPoints} pts</span>
           </button>
 
           <button
@@ -205,7 +205,7 @@ export function WaitEngagementHub({
           >
             <span className="text-lg" aria-hidden="true">🎮</span>
             <span className="text-xs font-extrabold text-ink">Games</span>
-            <span className="text-[10px] text-ink-faint">Spice Quiz</span>
+            <span className="text-caption text-ink-faint">Spice Quiz</span>
           </button>
         </div>
       </div>
@@ -288,7 +288,7 @@ function GuestOrderLine({ line, pendingStaff }: { line: OrderLine; pendingStaff:
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs font-bold text-ink">{line.name}</p>
         {line.modifiers.length > 0 && (
-          <p className="truncate text-[10px] text-ink-faint">{line.modifiers.map((m) => m.name).join(", ")}</p>
+          <p className="truncate text-caption text-ink-faint">{line.modifiers.map((m) => m.name).join(", ")}</p>
         )}
       </div>
       <Chip tone={line.kdsStatus === "READY" ? "ok" : pendingStaff ? "neutral" : "info"}>{label}</Chip>
@@ -316,11 +316,11 @@ function WifiModal({ open, onClose, ssid, password }: { open: boolean; onClose: 
     <Modal open={open} onClose={onClose} title="Guest Wi-Fi" subtitle="Connect while you dine" width="max-w-sm">
       <div className="rounded-2xl border border-rule bg-paper p-5 text-center">
         <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-ember-50 text-2xl">📶</span>
-        <p className="mt-3 text-[11px] font-bold uppercase tracking-widest text-ink-faint">FREE WIFI</p>
+        <p className="mt-3 text-xs font-bold uppercase tracking-widest text-ink-faint">FREE WIFI</p>
         <p className="mt-1 text-xl font-black text-ink">{ssid || "Guest_WiFi"}</p>
 
         <div className="mt-4 flex items-center justify-between rounded-xl border border-rule bg-paper-raised px-3.5 py-2.5">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-ink-faint">PASSWORD</span>
+          <span className="text-xs font-bold uppercase tracking-wider text-ink-faint">PASSWORD</span>
           <span className="font-mono text-sm font-black text-ink">{password || "welcome"}</span>
         </div>
 
@@ -416,16 +416,16 @@ function RewardsModal({
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
             <span className="tnum text-2xl font-black">{pts}</span>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-stage-soft">POINTS</span>
+            <span className="text-caption font-bold uppercase tracking-wider text-stage-soft">POINTS</span>
           </div>
-          <span className="absolute -right-1 top-1 rounded-full bg-ember-500 px-2 py-0.5 text-[11px] font-black text-white">
+          <span className="absolute -right-1 top-1 rounded-full bg-ember-500 px-2 py-0.5 text-xs font-black text-white">
             +{potentialPoints}
           </span>
         </div>
 
         <div className="mt-4 rounded-xl border border-stage-rule bg-stage-card px-3.5 py-2.5 text-left">
           <p className="text-sm font-extrabold">{settings.loyaltyRewardName}</p>
-          <p className="text-[11px] font-bold uppercase tracking-wider text-stage-soft">
+          <p className="text-xs font-bold uppercase tracking-wider text-stage-soft">
             AT {target} POINTS · +{potentialPoints} PENDING THIS MEAL
           </p>
         </div>
@@ -589,7 +589,7 @@ function SpiceQuizModal({
           </div>
         ) : (
           <div className="mt-4">
-            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-stage-soft">
+            <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-stage-soft">
               <span>
                 {match.mode === "table_vs_table" ? "TABLE vs TABLE · LIVE" : `${tableLabel} · ROUND ${match.currentRound}/${match.totalRounds}`}
               </span>
@@ -631,7 +631,7 @@ function SpiceQuizModal({
             {/* Active Question */}
             {match.question && (
               <div className="mt-4 rounded-xl border border-stage-rule bg-stage-card p-3.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-ember-400">{match.question.category}</p>
+                <p className="text-caption font-bold uppercase tracking-wider text-ember-400">{match.question.category}</p>
                 <p className="mt-1 text-sm font-extrabold leading-snug">{match.question.question}</p>
                 <div className="mt-3 grid gap-2">
                   {match.question.options.map((opt, idx) => {

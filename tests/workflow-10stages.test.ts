@@ -14,7 +14,7 @@ import {
   submitGuestOrder,
 } from "@/server/customer";
 import { approveOrder, getOrder } from "@/server/orders";
-import { getAllStationsBoard, markReady } from "@/server/kitchen";
+import { getAllStationsBoard, markReady } from "./kitchen-actions";
 import {
   acknowledgeServiceRequest,
   dispatchEmailReceipt,

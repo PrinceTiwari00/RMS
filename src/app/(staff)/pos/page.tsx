@@ -12,9 +12,9 @@
  * this deployment — so a 3-second interval keeps the floor honest without
  * hammering SQLite.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { api, errorMessage } from "@/lib/api";
 import { useLiveEvents, usePoll, useStore } from "@/lib/store";
 import { Button, Chip, Empty, Icon, Modal, TextInput, toast, Avatar } from "@/components/ui";
@@ -22,10 +22,16 @@ import { ModifierModal, defaultOptions, type ModifierSelection } from "@/compone
 import { formatMoney } from "@/domain/money";
 import type { MenuItem, OrderSnapshot, TableSnapshot } from "@/types";
 import type { ServiceStyle } from "@/domain/settings";
+import { isActiveOrder, serviceStage, SERVICE_STAGES } from "@/domain/service";
 
 export default function PosPage() {
-  const { state, user, allowed } = useStore();
+  return <Suspense fallback={<div className="p-6 text-sm text-ink-soft">Loading terminal…</div>}><PosTerminal /></Suspense>;
+}
+
+function PosTerminal() {
+  const { state, user, allowed, refresh } = useStore();
   const router = useRouter();
+  const params = useSearchParams();
 
   const categories = state?.categories ?? [];
   const menu = state?.menu ?? [];
@@ -37,9 +43,16 @@ export default function PosPage() {
   const [ticketOpen, setTicketOpen] = useState(false);
   const [modifierItem, setModifierItem] = useState<MenuItem | null>(null);
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
+  const [mobilePanel, setMobilePanel] = useState<"menu" | "ticket">("menu");
+  const [actionPending, setActionPending] = useState(false);
+  const actionLock = useRef(false);
+  const [cancelTarget, setCancelTarget] = useState<OrderSnapshot | null>(null);
+  const [cancelReason, setCancelReason] = useState("Opened by mistake");
+  const [cancelPin, setCancelPin] = useState("");
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
-  const { data: orderData, reload: reloadOrders } = usePoll<{ orders: OrderSnapshot[] }>("orders", { interval: 3000 });
-  const { data: floorData, reload: reloadFloor } = usePoll<{ tables: TableSnapshot[] }>("floor", { interval: 4000 });
+  const { data: orderData, error: ordersError, lastUpdated, reload: reloadOrders } = usePoll<{ orders: OrderSnapshot[] }>("orders", { interval: 3000 });
+  const { data: floorData, error: floorError, reload: reloadFloor } = usePoll<{ tables: TableSnapshot[] }>("floor", { interval: 4000 });
   const [approvingId, setApprovingId] = useState<string | null>(null);
 
   useLiveEvents(
@@ -77,17 +90,34 @@ export default function PosPage() {
 
   // Follow the server's own tickets first; fall back to the most recent open one.
   const myOrders = useMemo(
-    () => orders.filter((order) => order.status !== "closed"),
+    () => orders.filter(isActiveOrder),
     [orders],
   );
   const activeOrder = useMemo(
-    () => myOrders.find((order) => order.id === activeOrderId) ?? myOrders.find((order) => order.serverId === user?.id) ?? myOrders[0] ?? null,
+    () => activeOrderId ? myOrders.find((order) => order.id === activeOrderId) ?? null : myOrders.find((order) => order.serverId === user?.id) ?? myOrders[0] ?? null,
     [myOrders, activeOrderId, user],
   );
 
+  const requestedOrder = params.get("order");
+  const newTicketRequested = params.get("new") === "1";
   useEffect(() => {
-    if (activeOrder && activeOrderId !== activeOrder.id) setActiveOrderId(activeOrder.id);
-  }, [activeOrder, activeOrderId]);
+    if (requestedOrder) { setActiveOrderId(requestedOrder); setMobilePanel("ticket"); }
+  }, [requestedOrder]);
+  useEffect(() => {
+    if (newTicketRequested && allowed("pos.open")) {
+      setTicketOpen(true);
+      router.replace("/pos", { scroll: false });
+    }
+  }, [newTicketRequested, allowed, router]);
+
+  async function ticketAction(path: string, message: string) {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    setActionPending(true);
+    try { await api.post(path); toast(message, "ok"); await reloadOrders(); }
+    catch (error) { toast(errorMessage(error), "late"); }
+    finally { actionLock.current = false; setActionPending(false); }
+  }
 
   const visibleItems = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -170,27 +200,23 @@ export default function PosPage() {
     [activeOrder, reloadOrders, settings?.managerPinForVoid, allowed],
   );
 
-  const send = useCallback(async () => {
-    if (!activeOrder) return;
+  async function cancelTicket() {
+    if (!cancelTarget || actionLock.current) return;
+    actionLock.current = true;
+    setActionPending(true);
+    setCancelError(null);
     try {
-      await api.post(`orders/${activeOrder.id}/send`);
-      toast("Sent to the kitchen", "ok");
+      await api.post(`orders/${cancelTarget.id}/cancel`, { reason: cancelReason, managerPin: cancelPin || undefined });
+      setCancelTarget(null);
+      setCancelPin("");
+      setActiveOrderId(null);
+      toast("Ticket cancelled. No payment recorded.", "ok");
       await reloadOrders();
-    } catch (error) {
-      toast(errorMessage(error), "late");
-    }
-  }, [activeOrder, reloadOrders]);
-
-  const fire = useCallback(async () => {
-    if (!activeOrder) return;
-    try {
-      await api.post(`orders/${activeOrder.id}/fire`);
-      toast("Entrees fired", "ok");
-      await reloadOrders();
-    } catch (error) {
-      toast(errorMessage(error), "late");
-    }
-  }, [activeOrder, reloadOrders]);
+      await reloadFloor();
+      await refresh();
+    } catch (caught) { setCancelError(errorMessage(caught)); }
+    finally { actionLock.current = false; setActionPending(false); }
+  }
 
   if (!state) return null;
 
@@ -198,9 +224,13 @@ export default function PosPage() {
   const serviceRate = settings?.serviceChargeRate ?? 0;
 
   return (
-    <div className="flex h-[calc(100vh-49px)] min-h-[560px]">
+    <div className="relative flex h-[calc(100dvh-124px)] min-h-[560px] pt-14 md:pt-0">
+      <div className="absolute inset-x-0 top-0 flex h-14 items-center gap-2 border-b border-rule bg-paper-raised px-3 md:hidden">
+        <button type="button" aria-pressed={mobilePanel === "menu"} onClick={() => setMobilePanel("menu")} className={`btn flex-1 ${mobilePanel === "menu" ? "btn-primary" : "btn-ghost"}`}>Menu</button>
+        <button type="button" aria-pressed={mobilePanel === "ticket"} onClick={() => setMobilePanel("ticket")} className={`btn flex-1 ${mobilePanel === "ticket" ? "btn-primary" : "btn-ghost"}`}>Ticket {activeOrder ? `· ${activeOrder.itemCount} items` : ""}</button>
+      </div>
       {/* ------------------------------------------------------- col 1: categories */}
-      <aside className="hidden w-[104px] shrink-0 flex-col border-r border-rule bg-paper-raised md:flex">
+      <aside className="hidden w-[116px] shrink-0 flex-col border-r border-rule bg-paper-raised md:flex">
         <div className="scroll-y flex-1 py-2">
           <CategoryButton
             active={categoryId === "all"}
@@ -223,22 +253,29 @@ export default function PosPage() {
       </aside>
 
       {/* --------------------------------------------------------- col 2: menu grid */}
-      <section className="flex min-w-0 flex-1 flex-col">
+      <section className={`${mobilePanel === "menu" ? "flex" : "hidden"} min-w-0 flex-1 flex-col md:flex`}>
+        {(ordersError || floorError) && <div role="alert" className="border-b border-amber-200 bg-warn-soft p-3 text-xs"><strong>Updates interrupted.</strong> {ordersError || floorError} {lastUpdated && "Showing saved ticket data."}<button type="button" onClick={() => { void reloadOrders(); void reloadFloor(); }} className="ml-2 font-bold underline">Retry</button></div>}
+        {activeOrder?.sentAt && <p className="border-b border-brand-200 bg-brand-50 px-3 py-2 text-xs text-brand-800">This ticket is in the kitchen. New items route there immediately; held courses wait for Fire.</p>}
         <div className="flex items-center gap-2 border-b border-rule bg-paper-raised px-3 py-2">
           <div className="relative min-w-0 flex-1">
             <Icon name="search" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-ink-faint" />
             <input
               className="field !pl-8"
               placeholder="Search the menu…"
+              aria-label="Search the menu"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
           </div>
-          <Button variant="primary" onClick={() => setTicketOpen(true)}>
+          <Button variant="primary" disabled={!allowed("pos.open")} onClick={() => setTicketOpen(true)}>
             <Icon name="plus" className="size-4" />
             New ticket
           </Button>
         </div>
+
+        {myOrders.length > 0 && <div className="no-scrollbar flex shrink-0 gap-2 overflow-x-auto border-b border-rule bg-paper-raised px-3 py-2" aria-label="Active tickets">
+          {myOrders.map((order) => <button type="button" key={order.id} aria-pressed={activeOrder?.id === order.id} onClick={() => setActiveOrderId(order.id)} className={`min-w-[128px] shrink-0 rounded-xl border px-3 py-2 text-left ${activeOrder?.id === order.id ? "border-brand-500 bg-brand-50" : "border-rule hover:border-brand-300"}`}><span className="block text-xs font-extrabold">{order.tableLabel || order.guestName || "Walk-in"} <span className="font-normal text-ink-faint">#{order.checkNumber}</span></span><span className="mt-1 block text-caption text-ink-soft">{SERVICE_STAGES[serviceStage(order)]} · {formatMoney(order.total)}</span></button>)}
+        </div>}
 
         {/* Horizontal category rail for narrow screens where the sidebar is hidden. */}
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-b border-rule bg-paper-raised px-3 py-2 md:hidden">
@@ -256,7 +293,7 @@ export default function PosPage() {
         {pendingQrOrders.length > 0 && (
           <div className="border-b border-ember-200 bg-ember-50/80 px-3 py-2">
             <div className="mb-1.5 flex items-center justify-between">
-              <p className="text-[11px] font-black uppercase tracking-wider text-ember-700">
+              <p className="text-xs font-black uppercase tracking-wider text-ember-700">
                 New QR orders awaiting kitchen approval ({pendingQrOrders.length})
               </p>
             </div>
@@ -274,14 +311,14 @@ export default function PosPage() {
                     <p className="text-xs font-black text-ink">
                       {qrOrder.tableLabel || "Table"} · #{qrOrder.checkNumber ?? "—"}
                     </p>
-                    <p className="max-w-[180px] truncate text-[10px] text-ink-soft">
+                    <p className="max-w-[180px] truncate text-caption text-ink-soft">
                       {qrOrder.activeItems.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
                     </p>
                   </button>
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={approvingId === qrOrder.id}
+                    disabled={Boolean(approvingId) || !allowed("pos.send")}
                     onClick={() => void approveQrOrder(qrOrder)}
                   >
                     Send to kitchen →
@@ -292,18 +329,18 @@ export default function PosPage() {
           </div>
         )}
 
-        <div className="scroll-y flex-1 p-3">
+        <div className="scroll-y flex-1 p-4">
           {visibleItems.length === 0 ? (
             <Empty title="No items match that search" hint="Try a different term, or clear the category filter." />
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,168px),1fr))] gap-3">
               {visibleItems.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => onItemTap(item)}
-                  disabled={!item.isAvailable}
-                  className="card relative flex flex-col gap-1 p-2.5 text-left transition-all hover:-translate-y-px hover:border-brand-300 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:translate-y-0 disabled:hover:shadow-none"
+                  disabled={!item.isAvailable || !allowed("pos.open")}
+                  className="card relative flex min-h-[152px] flex-col gap-3 p-4 text-left transition-all hover:-translate-y-px hover:border-brand-300 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:translate-y-0 disabled:hover:shadow-none"
                 >
                   <span className="flex items-start justify-between gap-1">
                     <span className="text-2xl leading-none">{item.emoji || "🍽"}</span>
@@ -311,15 +348,15 @@ export default function PosPage() {
                       <Icon name="edit" className="size-3.5 shrink-0 text-ink-faint" title="Has modifiers" />
                     )}
                   </span>
-                  <span className="line-clamp-2 text-[13px] font-bold leading-tight text-ink">{item.name}</span>
-                  <span className="tnum mt-auto text-[13px] font-extrabold text-brand-600">{formatMoney(item.price)}</span>
+                  <span className="line-clamp-2 text-sm font-bold leading-tight text-ink">{item.name}</span>
+                  <span className="tnum mt-auto text-sm font-extrabold text-brand-600">{formatMoney(item.price)}</span>
                   {!item.isAvailable && (
-                    <span className="absolute right-1.5 top-1.5 rounded bg-late px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-white">
+                    <span className="absolute right-1.5 top-1.5 rounded bg-late px-1.5 py-0.5 text-caption font-black uppercase tracking-wide text-white">
                       86'd
                     </span>
                   )}
                   {item.isFeatured && item.isAvailable && (
-                    <span className="absolute -left-px top-6 rounded-r bg-ember-500 px-1.5 py-0.5 text-[9px] font-black uppercase text-white">
+                    <span className="absolute -left-px top-6 rounded-r bg-ember-500 px-1.5 py-0.5 text-caption font-black uppercase text-white">
                       ★
                     </span>
                   )}
@@ -331,18 +368,19 @@ export default function PosPage() {
       </section>
 
       {/* -------------------------------------------------------- col 3: the ticket */}
-      <aside className="flex w-full max-w-[360px] shrink-0 flex-col border-l border-rule bg-paper-raised">
+      <aside className={`${mobilePanel === "ticket" ? "flex" : "hidden"} w-full shrink-0 flex-col border-l border-rule bg-paper-raised md:flex md:w-[340px] xl:w-[380px]`}>
         {!activeOrder ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
             <Icon name="pos" className="size-9 text-ink-faint/40" />
-            <p className="text-sm font-bold text-ink-soft">No open ticket</p>
-            <p className="text-xs text-ink-faint">Start a ticket for a table or a takeout order to begin ringing.</p>
+            <p className="text-sm font-bold text-ink-soft">{activeOrderId ? "This ticket is no longer active" : "No open ticket"}</p>
+            <p className="text-xs text-ink-faint">Choose an active ticket or start a new one to begin ringing.</p>
+            {activeOrderId && <Button onClick={() => setActiveOrderId(null)}>Choose an active ticket</Button>}
             <Button variant="primary" onClick={() => setTicketOpen(true)}>
               <Icon name="plus" className="size-4" />
               New ticket
             </Button>
             {myOrders.length === 0 && (
-              <p className="mt-2 text-[11px] text-ink-faint">{myOrders.length} other tickets are open on this terminal.</p>
+              <p className="mt-2 text-xs text-ink-faint">{myOrders.length} other tickets are open on this terminal.</p>
             )}
           </div>
         ) : (
@@ -355,7 +393,7 @@ export default function PosPage() {
                     {activeOrder.tableLabel || activeOrder.guestName || "Ticket"}
                     <span className="tnum ml-1.5 font-semibold text-ink-faint">#{activeOrder.checkNumber ?? "—"}</span>
                   </p>
-                  <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-faint">
+                  <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-faint">
                     <Chip tone={activeOrder.status === "sent" ? "info" : "neutral"}>{activeOrder.status}</Chip>
                     <span>{activeOrder.guests} guest{activeOrder.guests === 1 ? "" : "s"}</span>
                     <span>· {activeOrder.channel.replace("_", " ")}</span>
@@ -364,7 +402,7 @@ export default function PosPage() {
                 </div>
                 {myOrders.length > 1 && (
                   <select
-                    className="field !w-auto !py-1 !text-[11px]"
+                    className="field !w-auto !py-1 !text-xs"
                     value={activeOrder.id}
                     onChange={(event) => setActiveOrderId(event.target.value)}
                     aria-label="Switch ticket"
@@ -401,17 +439,17 @@ export default function PosPage() {
                           <button
                             type="button"
                             aria-label={`Decrease ${line.name}`}
-                            disabled={line.isVoid || line.quantity <= 1 || Boolean(line.sentAt)}
+                            disabled={line.isVoid || line.quantity <= 1 || Boolean(line.sentAt) || !allowed("pos.open")}
                             onClick={() => void changeQuantity(line.id, line.quantity - 1)}
                             className="rounded p-0.5 text-ink-faint hover:bg-rule hover:text-ink disabled:opacity-30"
                           >
                             <Icon name="minus" className="size-3.5" />
                           </button>
-                          <span className="tnum w-5 text-center text-[13px] font-extrabold text-ink">{line.quantity}</span>
+                          <span className="tnum w-5 text-center text-sm font-extrabold text-ink">{line.quantity}</span>
                           <button
                             type="button"
                             aria-label={`Increase ${line.name}`}
-                            disabled={line.isVoid}
+                            disabled={line.isVoid || Boolean(line.sentAt) || !allowed("pos.open")}
                             onClick={() => void changeQuantity(line.id, line.quantity + 1)}
                             className="rounded p-0.5 text-ink-faint hover:bg-rule hover:text-ink disabled:opacity-30"
                           >
@@ -420,20 +458,20 @@ export default function PosPage() {
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <p className={`truncate text-[13px] font-bold text-ink ${line.isVoid ? "line-through" : ""}`}>
+                          <p className={`truncate text-sm font-bold text-ink ${line.isVoid ? "line-through" : ""}`}>
                             {line.name}
                           </p>
                           {line.modifiers.length > 0 && (
-                            <p className="truncate text-[11px] text-ink-faint">
+                            <p className="truncate text-xs text-ink-faint">
                               {line.modifiers.map((modifier) => modifier.name).join(", ")}
                             </p>
                           )}
-                          {line.note && <p className="truncate text-[11px] font-semibold text-ember-600">“{line.note}”</p>}
+                          {line.note && <p className="truncate text-xs font-semibold text-ember-600">“{line.note}”</p>}
                           <div className="mt-0.5 flex items-center gap-1.5">
                             {line.seat > 0 && <Chip tone="neutral">seat {line.seat}</Chip>}
-                            {line.sentAt ? (
+                            {line.servedAt ? <Chip tone="neutral">Served</Chip> : line.pickedUpAt ? <Chip tone="info">Collected · being served</Chip> : line.sentAt ? (
                               <Chip tone={line.kdsStatus === "READY" ? "ok" : line.kdsStatus === "HOLD" ? "warn" : "info"}>
-                                {line.kdsStatus.toLowerCase()}
+                                {line.kdsStatus === "READY" ? "Ready at pass" : line.kdsStatus.toLowerCase()}
                               </Chip>
                             ) : (
                               <Chip tone="neutral">not sent</Chip>
@@ -443,7 +481,7 @@ export default function PosPage() {
                         </div>
 
                         <div className="flex shrink-0 flex-col items-end gap-1">
-                          <span className="tnum text-[13px] font-extrabold text-ink">{formatMoney(line.lineTotal)}</span>
+                          <span className="tnum text-sm font-extrabold text-ink">{formatMoney(line.lineTotal)}</span>
                           {!line.isVoid && (
                             <div className="flex gap-0.5">
                               {line.modifiers.length > 0 && !line.sentAt && (
@@ -483,7 +521,7 @@ export default function PosPage() {
 
             {/* Totals + actions */}
             <div className="border-t border-rule px-3 py-2.5">
-              <dl className="tnum mb-2 flex flex-col gap-0.5 text-[12px]">
+              <dl className="tnum mb-2 flex flex-col gap-0.5 text-xs">
                 <Row label={`Subtotal (${activeOrder.itemCount} item${activeOrder.itemCount === 1 ? "" : "s"})`} value={formatMoney(activeOrder.subtotal)} />
                 {activeOrder.discount > 0 && (
                   <Row label="Discount" value={`− ${formatMoney(activeOrder.discount)}`} tone="var(--color-late)" />
@@ -493,32 +531,34 @@ export default function PosPage() {
                   <Row label={`Service ${serviceRate}%`} value={formatMoney(activeOrder.serviceCharge)} />
                 )}
                 <div className="mt-1 flex items-baseline justify-between border-t border-rule pt-1.5">
-                  <dt className="text-[13px] font-extrabold text-ink">Total</dt>
+                  <dt className="text-sm font-extrabold text-ink">Total</dt>
                   <dd className="text-lg font-extrabold leading-none text-ink">{formatMoney(activeOrder.total)}</dd>
                 </div>
               </dl>
 
               <div className="grid grid-cols-2 gap-1.5">
-                <Button variant="soft" disabled={!activeOrder.hasHold || !allowed("pos.fire")} onClick={() => void fire()}>
+                <Button variant="soft" disabled={actionPending || !activeOrder.hasHold || !allowed("pos.fire")} onClick={() => void ticketAction(`orders/${activeOrder.id}/fire`, "Held courses fired")}>
                   <Icon name="fire" className="size-4" />
                   Fire
                 </Button>
-                <Button variant="primary" disabled={activeOrder.activeItems.length === 0 || !allowed("pos.send")} onClick={() => void send()}>
-                  Send
+                <Button variant="primary" disabled={actionPending || activeOrder.activeItems.length === 0 || !allowed("pos.send") || (activeOrder.approvalStatus === "approved" && !activeOrder.activeItems.some((line) => !line.sentAt))} onClick={() => void ticketAction(`orders/${activeOrder.id}/${activeOrder.approvalStatus === "pending_staff" ? "approve" : "send"}`, "Sent to the kitchen")}>
+                  {actionPending ? "Saving…" : activeOrder.approvalStatus === "pending_staff" ? "Approve & send" : "Send to kitchen"}
                 </Button>
                 <Button
                   variant="ghost"
                   className="col-span-2"
-                  disabled={!allowed("pos.discount") || activeOrder.activeItems.length === 0}
+                  disabled={actionPending || !allowed("pos.checkout") || activeOrder.activeItems.length === 0 || activeOrder.approvalStatus === "pending_staff"}
                   onClick={() => router.push(`/checkout/${activeOrder.id}`)}
                 >
                   <Icon name="cash" className="size-4" />
                   Payment & checkout
                 </Button>
+                {allowed("pos.serve") && activeOrder.activeItems.some((line) => line.kdsStatus === "READY" && !line.servedAt) && <Link href="/service" className="btn btn-primary col-span-2"><Icon name="expo" className="size-4" />Collect / serve ready food</Link>}
+                {allowed("pos.open") && <Button variant="ghost" className="col-span-2 !text-late" disabled={actionPending} onClick={() => { setCancelTarget(activeOrder); setCancelReason("Opened by mistake"); setCancelPin(""); setCancelError(null); }}><Icon name="trash" className="size-4" />Cancel ticket</Button>}
               </div>
 
               {activeOrder.status === "sent" && !activeOrder.allReady && (
-                <p className="mt-2 text-center text-[11px] font-semibold text-warn">
+                <p className="mt-2 text-center text-xs font-semibold text-warn">
                   {activeOrder.activeItems.filter((line) => line.kdsStatus !== "READY").length} item(s) still in the kitchen
                 </p>
               )}
@@ -526,6 +566,14 @@ export default function PosPage() {
           </>
         )}
       </aside>
+
+      <Modal open={Boolean(cancelTarget)} onClose={() => { if (!actionPending) { setCancelTarget(null); setCancelPin(""); } }} title={`Cancel ticket #${cancelTarget?.checkNumber ?? ""}`} subtitle={cancelTarget?.tableLabel || cancelTarget?.guestName || "Unpaid ticket"} width="max-w-md">
+        <p className="mb-4 text-sm leading-relaxed text-ink-soft">This removes the ticket from active orders and keeps a cancellation record. No payment is created. {cancelTarget?.sentAt ? "The kitchen will stop seeing its dishes. Check with the kitchen; reset the table after checking it." : "Its table will become available again."}</p>
+        <label className="mb-4 block"><span className="label">Reason</span><textarea className="field min-h-24" value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} maxLength={280} disabled={actionPending} /></label>
+        {cancelTarget?.sentAt && !allowed("admin.users") && <label className="mb-4 block"><span className="label">Manager approval PIN</span><input className="field" type="password" inputMode="numeric" value={cancelPin} maxLength={6} onChange={(event) => setCancelPin(event.target.value)} autoComplete="off" disabled={actionPending} /><span className="mt-1 block text-xs text-ink-faint">Required when the ticket has already reached the kitchen, according to the manager-approval settings.</span></label>}
+        {cancelError && <p role="alert" className="mb-4 text-sm font-semibold text-late">{cancelError}</p>}
+        <div className="flex gap-2"><Button className="flex-1" disabled={actionPending} onClick={() => { setCancelTarget(null); setCancelPin(""); }}>Keep ticket</Button><Button variant="danger" className="flex-1" disabled={actionPending || cancelReason.trim().length < 3} onClick={() => void cancelTicket()}>{actionPending ? "Cancelling…" : "Confirm cancellation"}</Button></div>
+      </Modal>
 
       {/* ---------------------------------------------------------- modifier modal */}
       <ModifierModal
@@ -580,8 +628,10 @@ export default function PosPage() {
         onClose={() => setTicketOpen(false)}
         onCreated={(orderId) => {
           setActiveOrderId(orderId);
+          setMobilePanel("menu");
           setTicketOpen(false);
           void reloadOrders();
+          void reloadFloor();
         }}
       />
     </div>
@@ -621,8 +671,8 @@ function CategoryButton({
       }`}
     >
       <span className="text-lg leading-none">{icon}</span>
-      <span className="line-clamp-2 text-[11px] font-bold leading-tight">{label}</span>
-      <span className={`tnum text-[10px] ${active ? "text-white/70" : "text-ink-faint"}`}>{count}</span>
+      <span className="line-clamp-2 text-xs font-bold leading-tight">{label}</span>
+      <span className={`tnum text-caption ${active ? "text-white/70" : "text-ink-faint"}`}>{count}</span>
     </button>
   );
 }
@@ -632,7 +682,7 @@ function RailChip({ active, onClick, children }: { active: boolean; onClick: () 
     <button
       type="button"
       onClick={onClick}
-      className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-bold transition-colors ${
+      className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-colors ${
         active ? "bg-brand-500 text-white" : "bg-paper-sunken text-ink-soft"
       }`}
     >
@@ -656,26 +706,31 @@ function NewTicketModal({
   onCreated: (orderId: string) => void;
 }) {
   const { user } = useStore();
-  const [channel, setChannel] = useState<"dine_in" | "takeout">("dine_in");
+  const [channel, setChannel] = useState<"dine_in" | "takeout" | "delivery">("dine_in");
   const [guests, setGuests] = useState("2");
   const [guestName, setGuestName] = useState("");
   const [busy, setBusy] = useState(false);
+  const createLock = useRef(false);
 
-  const available = tables.filter((table) => table.status === "available");
+  const available = tables.filter((table) => (table.status === "available" || table.status === "seated") && !table.orderId);
 
   useEffect(() => {
     if (open) setChannel(operatingMode === "quick_service" ? "takeout" : "dine_in");
   }, [open, operatingMode]);
 
   async function create(tableId?: string) {
+    if (createLock.current) return;
+    const partySize = Number(guests);
+    if (!Number.isInteger(partySize) || partySize < 1) { toast("Enter a whole number of guests", "warn"); return; }
+    createLock.current = true;
     setBusy(true);
     try {
       const order = await api.post<OrderSnapshot>("orders", {
         tableId: tableId ?? null,
-        guests: Math.max(1, Number(guests) || 1),
+        guests: partySize,
         channel,
         serverId: user?.id ?? null,
-        guestName: guestName.trim() || (tableId ? "" : "Takeout"),
+        guestName: guestName.trim() || (tableId ? "" : channel === "delivery" ? "Delivery" : "Takeout"),
       });
       toast(`Ticket #${order.checkNumber} opened`, "ok");
       onCreated(order.id);
@@ -683,6 +738,7 @@ function NewTicketModal({
     } catch (error) {
       toast(errorMessage(error), "late");
     } finally {
+      createLock.current = false;
       setBusy(false);
     }
   }
@@ -692,18 +748,19 @@ function NewTicketModal({
       open={open}
       onClose={onClose}
       title="Start a new ticket"
-      subtitle="Seat a table or ring a takeout order"
+      subtitle="Dine-in, takeaway and manually received delivery orders"
       width="max-w-2xl"
     >
       <div className="mb-3 flex gap-1.5">
-        {(["dine_in", "takeout"] as const).map((option) => (
+        {(["dine_in", "takeout", "delivery"] as const).map((option) => (
           <button
             key={option}
             type="button"
+            disabled={busy}
             onClick={() => setChannel(option)}
             className={`btn ${channel === option ? "btn-primary" : "btn-ghost"}`}
           >
-            {option === "dine_in" ? "Dine-in" : "Takeout"}
+            {option === "dine_in" ? "Dine-in" : option === "takeout" ? "Takeaway" : "Delivery"}
           </button>
         ))}
       </div>
@@ -719,13 +776,13 @@ function NewTicketModal({
         </label>
       </div>
 
-      {channel === "takeout" ? (
+      {channel !== "dine_in" ? (
         <Button variant="primary" size="lg" className="w-full" disabled={busy} onClick={() => void create()}>
-          Open takeout ticket
+          {busy ? "Opening…" : channel === "delivery" ? "Open delivery ticket" : "Open takeaway ticket"}
         </Button>
       ) : (
         <>
-          <p className="label">Available tables ({available.length})</p>
+          <p className="label">Tables without an active ticket ({available.length})</p>
           {available.length === 0 ? (
             <Empty title="Every table is occupied" hint="Seat a party from the floor plan, or open a takeout ticket." icon="floor" />
           ) : (
@@ -734,13 +791,15 @@ function NewTicketModal({
                 <button
                   key={table.id}
                   type="button"
-                  disabled={busy}
+                  disabled={busy || Number(guests) > table.capacity}
+                  title={Number(guests) > table.capacity ? `This table seats ${table.capacity}; choose a larger table` : `Seat guests at ${table.label}`}
                   onClick={() => void create(table.id)}
-                  className="card flex flex-col items-center gap-0.5 p-2 transition-all hover:-translate-y-px hover:border-brand-300"
+                  className="card flex flex-col items-center gap-0.5 p-3 transition-all hover:-translate-y-px hover:border-brand-300 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <span className="text-sm font-extrabold text-ink">{table.label}</span>
-                  <span className="text-[11px] text-ink-faint">
+                  <span className="text-xs text-ink-faint">
                     seats {table.capacity} · {table.sectionName}
+                    {table.status === "seated" ? " · seated" : ""}
                   </span>
                 </button>
               ))}
@@ -749,14 +808,14 @@ function NewTicketModal({
         </>
       )}
 
-      <p className="mt-3 text-center text-[11px] text-ink-faint">
+      <p className="mt-3 text-center text-xs text-ink-faint">
         Prefer to seat from the room?{" "}
         <Link href="/floor" className="font-bold text-brand-600 underline">
           Open the floor plan
         </Link>
       </p>
       {user && (
-        <p className="mt-2 flex items-center justify-center gap-1.5 text-[11px] text-ink-faint">
+        <p className="mt-2 flex items-center justify-center gap-1.5 text-xs text-ink-faint">
           <Avatar name={user.name} initials={user.initials} color={user.color} size={18} />
           Tickets open under {user.name}
         </p>

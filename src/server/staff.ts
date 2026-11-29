@@ -258,9 +258,9 @@ export function getRoles(): RoleInfo[] {
     title: row.title,
     hourlyRate: row.hourly_rate,
     isSystem: Boolean(row.is_system),
-    permissions: all<{ permission: string }>("SELECT permission FROM role_permissions WHERE role_id = ?", row.id).map(
+    permissions: permissionsFor(row.name, all<{ permission: string }>("SELECT permission FROM role_permissions WHERE role_id = ?", row.id).map(
       (entry) => entry.permission,
-    ),
+    )),
     headcount: Number(row.headcount),
   }));
 }

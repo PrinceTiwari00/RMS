@@ -1,40 +1,35 @@
 /**
- * Inventory, waste, reconciliation and recipe-costing routes.
+ * Inventory, waste and stock reconciliation routes.
  *
  * Stock reads are open to any signed-in employee — the POS shows an 86 badge
  * from the same data. Writes are split by concern: `admin.inventory` for the
- * item master, `admin.waste` for the waste log and counts, `admin.recipes` for
- * the bill of materials.
+ * item master and `admin.waste` for the waste log and counts.
  */
 import { route, created, badRequest } from "@/server/router";
 import {
-  adjustStock,
   applyCount,
   createCount,
   createInventoryItem,
-  getAllRecipeCosting,
+  receiveStock,
   getCounts,
   getInventoryItem,
   getInventoryItems,
   getLedger,
-  getRecipeComponents,
-  getRecipeCosting,
   getWaste,
   inventoryCategories,
   inventoryMetrics,
   logWaste,
   lowStockAlerts,
   openingStockOn,
-  recipesUsing,
-  removeRecipeComponent,
-  setRecipeComponent,
   suggestedCountSheet,
   updateInventoryItem,
   WASTE_REASONS,
   wasteSummary,
+  wasteSection,
 } from "@/server/inventory";
-import { refreshItemCost } from "@/server/menu";
-import { bool, has, num, nullableStr, oneOf, optBool, optStr, paisa, q, qBool, qInt, required, str } from "@/server/coerce";
+import { tx } from "@/db/client";
+import { stockLinks, setStockLink, removeStockLink } from "@/server/sellable-stock";
+import { has, num, oneOf, optBool, optStr, paisa, q, qBool, qInt, required, str } from "@/server/coerce";
 import { shiftDate, today } from "@/domain/time";
 
 const HEALTH_STATES = ["all", "out", "low", "watch", "ok"] as const;
@@ -44,7 +39,6 @@ route("GET", "inventory", null, ({ query }) => ({
     health: oneOf(q(query, "health", "all"), HEALTH_STATES, "all"),
     category: q(query, "category", "all"),
     search: q(query, "search"),
-    vendorId: q(query, "vendorId", "all"),
   }),
   metrics: inventoryMetrics(),
   categories: inventoryCategories(),
@@ -60,29 +54,15 @@ route("GET", "inventory/ledger", "admin.inventory", ({ query }) => ({
 route("GET", "inventory/items/:id", "admin.inventory", ({ params }) => {
   const item = getInventoryItem(params.id);
   if (!item) throw badRequest("Inventory item not found");
-  return { item, ledger: getLedger(item.id, 40), usedIn: recipesUsing(item.id) };
+  return { item, ledger: getLedger(item.id, 40), usedIn: stockLinks(item.id).map(link => ({ ...link, quantityRequired: link.unitsPerSale, unit: "pieces" })) };
 });
 
 route("POST", "inventory/items", "admin.inventory", ({ body, user }) =>
   created(
     createInventoryItem(
       {
-        sku: optStr(body, "sku"),
-        name: required(body, "name", "Item name"),
-        category: optStr(body, "category"),
-        unit: optStr(body, "unit"),
-        currentStock: num(body, "currentStock", 0),
-        unitCost: paisa(body, "unitCost", 0),
-        storageLocation: optStr(body, "storageLocation"),
-        avgDailyUsage: num(body, "avgDailyUsage", 0),
-        maxDailyUsage: num(body, "maxDailyUsage", 0),
-        leadTimeDays: num(body, "leadTimeDays", 2),
-        maxLeadTimeDays: num(body, "maxLeadTimeDays", 3),
-        parLevel: num(body, "parLevel", 0),
-        packSize: num(body, "packSize", 1),
-        lowStockThreshold: num(body, "lowStockThreshold", 0),
-        vendorId: nullableStr(body, "vendorId"),
-        isActive: optBool(body, "isActive"),
+        name: body.name,
+        sku: body.sku,
       },
       user,
     ),
@@ -106,20 +86,49 @@ route("PATCH", "inventory/items/:id", "admin.inventory", ({ params, body, user }
       parLevel: has(body, "parLevel") ? num(body, "parLevel") : undefined,
       packSize: has(body, "packSize") ? num(body, "packSize") : undefined,
       lowStockThreshold: has(body, "lowStockThreshold") ? num(body, "lowStockThreshold") : undefined,
-      vendorId: nullableStr(body, "vendorId"),
       isActive: optBool(body, "isActive"),
     },
     user,
   ),
 }));
 
-/** Manual stock movement: restock, correction, transfer, spillage. */
-route("POST", "inventory/items/:id/adjust", "admin.inventory", ({ params, body, user }) => ({
-  transactionId: adjustStock(params.id, num(body, "delta", 0), str(body, "reason", "adjustment"), user),
-  item: getInventoryItem(params.id),
-}));
+route("POST", "inventory/items/:id/menu-links", "admin.inventory", ({ params, body, user }) => {
+  setStockLink(params.id, required(body, "menuItemId", "Menu item"), str(body, "saleUnit", "piece"), user);
+  return { links: stockLinks(params.id) };
+});
+route("DELETE", "inventory/items/:id/menu-links/:menuItemId", "admin.inventory", ({ params, user }) => {
+  removeStockLink(params.id, params.menuItemId, user);
+  return { links: stockLinks(params.id) };
+});
+route("POST", "inventory/items/:id/receive", "admin.inventory", ({ params, body, user }) => {
+  return receiveStock(params.id, { saleMode: body.saleMode, packets: body.packets, pieces: body.pieces, packSize: body.packSize }, user);
+});
 
 // ----------------------------------------------------------------------- waste
+function wasteInput(body: Record<string, unknown>) {
+  return {
+    inventoryItemId: required(body, "inventoryItemId", "An inventory item"),
+    quantity: num(body, "quantity", 0),
+    unit: str(body, "unit", "piece"),
+    packSize: has(body, "packSize") ? num(body, "packSize") : undefined,
+    reason: str(body, "reason", "other"),
+    notes: optStr(body, "notes"),
+    requestId: optStr(body, "requestId"),
+  };
+}
+
+route("GET", "inventory/waste", "admin.waste", ({ query }) => {
+  const createdAt = q(query, "beforeAt");
+  const sequence = num({ sequence: query.get("beforeSequence") }, "sequence", 0);
+  if (createdAt && (!Number.isSafeInteger(sequence) || sequence < 1)) throw badRequest("Invalid waste history cursor");
+  return wasteSection(createdAt ? { createdAt, sequence } : undefined);
+});
+
+route("POST", "inventory/waste", "admin.waste", ({ body, user }) => created(tx(() => {
+  const entry = logWaste(wasteInput(body), user);
+  return { entry, item: getInventoryItem(entry.inventoryItemId)!, serverTime: Date.now() };
+})));
+
 route("GET", "waste", "admin.waste", ({ query }) => {
   const to = q(query, "to", today());
   const from = q(query, "from", shiftDate(to, -13));
@@ -140,15 +149,7 @@ route("GET", "waste", "admin.waste", ({ query }) => {
 
 route("POST", "waste", "admin.waste", ({ body, user }) =>
   created(
-    logWaste(
-      {
-        inventoryItemId: required(body, "inventoryItemId", "An inventory item"),
-        quantity: num(body, "quantity", 0),
-        reason: oneOf(str(body, "reason", "spoiled"), WASTE_REASONS, "spoiled"),
-        notes: optStr(body, "notes"),
-      },
-      user,
-    ),
+    logWaste(wasteInput(body), user),
   ),
 );
 
@@ -184,52 +185,4 @@ route("GET", "reconciliation", "admin.waste", ({ query }) => {
     waste: getWaste({ from: date, to: date }),
     ledger: getLedger(undefined, 200),
   };
-});
-
-// --------------------------------------------------------------------- recipes
-route("GET", "recipes", "admin.recipes", ({ query }) => {
-  const costing = getAllRecipeCosting();
-  const search = q(query, "search").toLowerCase();
-  const station = q(query, "station", "all");
-  const filtered = costing.filter((row) => {
-    if (search && !row.itemName.toLowerCase().includes(search)) return false;
-    if (station !== "all" && row.station !== station) return false;
-    return true;
-  });
-  return {
-    costing: filtered,
-    totals: {
-      items: costing.length,
-      costed: costing.filter((row) => row.components.length > 0).length,
-      missing: costing.filter((row) => row.components.length === 0).length,
-      averageMargin: costing.length
-        ? Math.round(costing.reduce((sum, row) => sum + row.marginPercent, 0) / costing.length)
-        : 0,
-      averageFoodCost: costing.length
-        ? Math.round(costing.reduce((sum, row) => sum + row.foodCostPercent, 0) / costing.length)
-        : 0,
-    },
-    categories: inventoryCategories(),
-  };
-});
-
-route("GET", "recipes/:menuItemId", "admin.recipes", ({ params }) => {
-  const costing = getRecipeCosting(params.menuItemId);
-  if (!costing) throw badRequest("Menu item not found");
-  return { costing, components: getRecipeComponents(params.menuItemId) };
-});
-
-route("POST", "recipes/:menuItemId/components", "admin.recipes", ({ params, body }) => {
-  setRecipeComponent(
-    params.menuItemId,
-    required(body, "inventoryItemId", "An inventory item"),
-    num(body, "quantityRequired", 0),
-    { isModifier: bool(body, "isModifier", false), modifierId: str(body, "modifierId") },
-  );
-  return { costing: getRecipeCosting(params.menuItemId), cost: refreshItemCost(params.menuItemId) };
-});
-
-route("DELETE", "recipes/:menuItemId/components/:itemId", "admin.recipes", ({ params, query }) => {
-  removeRecipeComponent(params.menuItemId, params.itemId, q(query, "modifierId"));
-  return { costing: getRecipeCosting(params.menuItemId), cost: refreshItemCost(params.menuItemId) };
 });

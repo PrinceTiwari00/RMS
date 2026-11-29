@@ -7,11 +7,10 @@
  */
 import { all, get, run, tx, uuid } from "@/db/client";
 import { badRequest, conflict, notFound } from "@/server/router";
-import { assertTransition, canTransition } from "@/domain/tables";
+import { canTransition, SHAPES } from "@/domain/tables";
 import { elapsedMinutes, nowStamp } from "@/domain/time";
 import type { TableStatus } from "@/domain/tables";
 import type { Section, SessionUser, TableSnapshot } from "@/types";
-import { createOrder } from "@/server/orders";
 import { audit } from "@/server/audit";
 import { emitEvent } from "@/server/events";
 import { closeTableSession } from "@/server/engagement";
@@ -121,56 +120,10 @@ export function requireTable(id: string): TableSnapshot {
   return table;
 }
 
-/** Smallest available table that fits the party — what the host stand suggests. */
-export function suggestTable(partySize: number): TableSnapshot | null {
-  const candidates = getTables()
-    .filter((table) => table.status === "available" && table.capacity >= partySize)
-    .sort((a, b) => a.capacity - b.capacity || a.label.localeCompare(b.label));
-  return candidates[0] ?? null;
-}
-
-export interface SeatInput {
-  guests: number;
-  serverId?: string | null;
-  /** Create a ticket immediately instead of only marking the table seated. */
-  createOrder?: boolean;
-}
-
-export function seatParty(tableId: string, input: SeatInput, actor: SessionUser | null): { table: TableSnapshot; orderId: string | null } {
-  const table = requireTable(tableId);
-  const guests = Math.max(1, Math.round(Number(input.guests ?? 1)));
-  if (guests > table.capacity) {
-    throw badRequest(`Table ${table.label} seats ${table.capacity} — that party of ${guests} will not fit`);
-  }
-  assertTransition(table.status, "seated");
-
-  const stamp = nowStamp();
-  let orderId: string | null = null;
-
-  tx(() => {
-    const changed = run(
-      "UPDATE tables SET status = 'seated', guests = ?, server_id = ?, seated_at = ? WHERE id = ? AND status = ?",
-      guests,
-      input.serverId ?? actor?.id ?? null,
-      stamp,
-      tableId,
-      table.status,
-    ).changes;
-    if (!changed) throw conflict("That table was just changed by someone else — refresh and try again");
-  });
-
-  if (input.createOrder) {
-    orderId = createOrder(
-      { tableId, guests, channel: "dine_in", serverId: input.serverId ?? actor?.id ?? null },
-      actor,
-    ).id;
-  }
-  return { table: requireTable(tableId), orderId };
-}
-
 /** Conditional single-step transition used by the floor plan taps. */
 export function setTableStatus(tableId: string, to: TableStatus, actor: SessionUser | null): TableSnapshot {
   const table = requireTable(tableId);
+  if (["available", "dirty"].includes(to) && get("SELECT id FROM orders WHERE table_id=? AND status IN ('open','sent')", tableId)) throw conflict("Settle or cancel the open ticket before cleaning/resetting this table");
   if (table.status === to) return table;
   if (!canTransition(table.status, to)) throw badRequest(`Cannot move table ${table.label} from ${table.status} to ${to}`);
 
@@ -199,6 +152,7 @@ export function cleanTable(tableId: string, actor: SessionUser | null): TableSna
 /** Seat -> billed without a check (walk-out / manager close). */
 export function releaseTable(tableId: string, actor: SessionUser | null): TableSnapshot {
   const table = requireTable(tableId);
+  if (get("SELECT id FROM orders WHERE table_id=? AND status IN ('open','sent')", tableId)) throw conflict("Settle or cancel the open ticket before releasing this table");
   if (table.status === "available") return table;
   tx(() => {
     run("UPDATE tables SET status = 'available', guests = 0, server_id = NULL, seated_at = NULL WHERE id = ?", tableId);
@@ -207,17 +161,6 @@ export function releaseTable(tableId: string, actor: SessionUser | null): TableS
   audit(actor, "floor.release", "table", tableId, `table ${table.label} released`);
   emitEvent("floor.updated", { tableId });
   return requireTable(tableId);
-}
-
-// --------------------------------------------------------------- floor builder
-/** Employees who can be assigned a table — used by the seating dialog. */
-export function getServers(): { id: string; name: string; initials: string; color: string; roleTitle: string }[] {
-  return all<{ id: string; name: string; initials: string; color: string; title: string | null }>(
-    `SELECT e.id, e.name, e.initials, e.color, r.title FROM employees e
-       LEFT JOIN roles r ON r.id = e.role_id
-      WHERE e.is_active = 1 AND r.name IN ('server','manager','host','bartender')
-      ORDER BY e.name`,
-  ).map((row) => ({ id: row.id, name: row.name, initials: row.initials, color: row.color, roleTitle: row.title ?? "Server" }));
 }
 
 export function createSection(input: { name: string; color?: string }, actor: SessionUser | null = null): Section {
@@ -233,16 +176,22 @@ export function createSection(input: { name: string; color?: string }, actor: Se
 export function updateSection(id: string, patch: { name?: string; color?: string }, actor: SessionUser | null = null): Section {
   const existing = get<{ id: string; name: string; color: string }>("SELECT * FROM sections WHERE id = ?", id);
   if (!existing) throw notFound("Section not found");
-  run("UPDATE sections SET name = ?, color = ? WHERE id = ?", patch.name ?? existing.name, patch.color ?? existing.color, id);
+  const name = String(patch.name ?? existing.name).trim();
+  if (!name) throw badRequest("Section name is required");
+  run("UPDATE sections SET name = ?, color = ? WHERE id = ?", name, patch.color ?? existing.color, id);
   audit(actor, "floor.section.update", "section", id, patch.name ?? existing.name);
   return getSections().find((section) => section.id === id)!;
 }
 
 export function deleteSection(id: string, actor: SessionUser | null = null): void {
-  const tables = Number(get<{ n: number }>("SELECT COUNT(*) AS n FROM tables WHERE section_id = ?", id)?.n ?? 0);
-  if (tables > 0) throw badRequest(`Move the ${tables} table(s) in this section first`);
-  run("DELETE FROM sections WHERE id = ?", id);
-  audit(actor, "floor.section.delete", "section", id, null);
+  tx(() => {
+    if (!get("SELECT id FROM sections WHERE id = ?", id)) throw notFound("Section not found");
+    const tables = Number(get<{ n: number }>("SELECT COUNT(*) AS n FROM tables WHERE section_id = ?", id)?.n ?? 0);
+    if (tables > 0) throw badRequest(`Move the ${tables} table(s) in this section first`);
+    run("DELETE FROM sections WHERE id = ?", id);
+    audit(actor, "floor.section.delete", "section", id, null);
+  });
+  emitEvent("floor.updated");
 }
 
 export interface TableLayoutInput {
@@ -258,55 +207,82 @@ export interface TableLayoutInput {
 }
 
 export function createTable(input: TableLayoutInput): TableSnapshot {
-  const label = String(input.label ?? "").trim();
-  if (!label) throw badRequest("Table label is required");
-  if (get("SELECT id FROM tables WHERE label = ?", label)) throw badRequest(`Table ${label} already exists`);
-  const id = uuid();
-  const sortOrder = Number(get<{ next: number }>("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM tables")?.next ?? 0);
-  run(
-    `INSERT INTO tables (id, label, section_id, capacity, shape, x, y, w, h, rotation, status, guests, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?)`,
-    id,
-    label,
-    input.sectionId ?? null,
-    Math.max(1, Math.round(Number(input.capacity ?? 4))),
-    input.shape ?? "round",
-    clampPercent(input.x ?? 10),
-    clampPercent(input.y ?? 10),
-    Math.max(4, Number(input.w ?? 12)),
-    Math.max(4, Number(input.h ?? 12)),
-    Number(input.rotation ?? 0),
-    sortOrder,
-  );
-  return requireTable(id);
+  return tx(() => {
+    validateLayout(input, true);
+    const label = String(input.label ?? "").trim();
+    if (!label) throw badRequest("Table label is required");
+    if (get("SELECT id FROM tables WHERE lower(trim(label)) = lower(?)", label)) throw badRequest(`Table ${label} already exists`);
+    const id = uuid();
+    const sortOrder = Number(get<{ next: number }>("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM tables")?.next ?? 0);
+    run(
+      `INSERT INTO tables (id, label, section_id, capacity, shape, x, y, w, h, rotation, status, guests, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 0, ?)`,
+      id,
+      label,
+      input.sectionId ?? null,
+      input.capacity ?? 4,
+      input.shape ?? "round",
+      input.x ?? 6,
+      input.y ?? 8,
+      input.w ?? 12,
+      input.h ?? 12,
+      Number(input.rotation ?? 0),
+      sortOrder,
+    );
+    return requireTable(id);
+  });
+}
+
+function validateLayout(input: TableLayoutInput, creating = false): void {
+  if (creating || input.label !== undefined) {
+    if (!String(input.label ?? "").trim()) throw badRequest("Table label is required");
+    if (String(input.label).trim().length > 80) throw badRequest("Table label must be at most 80 characters");
+  }
+  if (creating && !input.sectionId) throw badRequest("Choose a section before adding a table");
+  if (input.sectionId && !get("SELECT id FROM sections WHERE id = ?", input.sectionId)) throw badRequest("The selected section no longer exists");
+  if (input.capacity !== undefined && (!Number.isSafeInteger(input.capacity) || input.capacity < 1 || input.capacity > 100)) throw badRequest("Capacity must be a whole number from 1 to 100");
+  if (input.shape !== undefined && !(SHAPES as readonly string[]).includes(input.shape)) throw badRequest("Choose a valid table shape");
+  for (const [key, maximum, minimum] of [["x",100,0],["y",100,0],["w",100,0],["h",100,0],["rotation",360,0]] as const) {
+    const value = input[key];
+    if (value !== undefined && (!Number.isFinite(value) || value < minimum || value > maximum)) throw badRequest(`Table ${key} must be between ${minimum} and ${maximum}`);
+    if (creating && (key === "w" || key === "h") && value === 0) throw badRequest("New table dimensions must be greater than zero");
+  }
+  if (creating && ((input.x ?? 6) + (input.w ?? 12) > 100.01 || (input.y ?? 8) + (input.h ?? 12) > 100.01)) throw badRequest("Keep the table within the floor plan boundaries");
 }
 
 /** Persist geometry/labels from the drag-and-drop builder. */
 export function updateTableLayout(id: string, patch: TableLayoutInput): TableSnapshot {
-  const table = requireTable(id);
-  const row = get<{ label: string; section_id: string | null; capacity: number; shape: string; x: number; y: number; w: number; h: number; rotation: number }>(
-    "SELECT * FROM tables WHERE id = ?",
-    id,
-  );
-  if (!row) throw notFound("Table not found");
-  if (patch.label && patch.label !== row.label && get("SELECT id FROM tables WHERE label = ? AND id != ?", patch.label, id)) {
-    throw badRequest(`Table ${patch.label} already exists`);
-  }
-  run(
-    `UPDATE tables SET label = ?, section_id = ?, capacity = ?, shape = ?, x = ?, y = ?, w = ?, h = ?, rotation = ?
-      WHERE id = ?`,
-    patch.label ?? row.label,
-    patch.sectionId !== undefined ? patch.sectionId : row.section_id,
-    patch.capacity !== undefined ? Math.max(1, Math.round(Number(patch.capacity))) : row.capacity,
-    patch.shape ?? row.shape,
-    patch.x !== undefined ? clampPercent(patch.x) : row.x,
-    patch.y !== undefined ? clampPercent(patch.y) : row.y,
-    patch.w !== undefined ? Math.max(4, Number(patch.w)) : row.w,
-    patch.h !== undefined ? Math.max(4, Number(patch.h)) : row.h,
-    patch.rotation !== undefined ? Number(patch.rotation) : row.rotation,
-  );
-  void table;
-  return requireTable(id);
+  return tx(() => {
+    validateLayout(patch);
+    if (patch.label !== undefined) patch = { ...patch, label: patch.label.trim() };
+    const table = requireTable(id);
+    const row = get<{ label: string; section_id: string | null; capacity: number; shape: string; x: number; y: number; w: number; h: number; rotation: number }>(
+      "SELECT * FROM tables WHERE id = ?",
+      id,
+    );
+    if (!row) throw notFound("Table not found");
+    if ([patch.x,patch.y,patch.w,patch.h].some(value => value !== undefined) &&
+        ((patch.x ?? row.x) + (patch.w ?? row.w) > 100.01 || (patch.y ?? row.y) + (patch.h ?? row.h) > 100.01)) throw badRequest("Keep the table within the floor plan boundaries");
+    if (patch.label && get("SELECT id FROM tables WHERE lower(trim(label)) = lower(?) AND id != ?", patch.label, id)) {
+      throw badRequest(`Table ${patch.label} already exists`);
+    }
+    run(
+      `UPDATE tables SET label = ?, section_id = ?, capacity = ?, shape = ?, x = ?, y = ?, w = ?, h = ?, rotation = ?
+        WHERE id = ?`,
+      patch.label ?? row.label,
+      patch.sectionId !== undefined ? patch.sectionId : row.section_id,
+      patch.capacity !== undefined ? Math.max(1, Math.round(Number(patch.capacity))) : row.capacity,
+      patch.shape ?? row.shape,
+      patch.x ?? row.x,
+      patch.y ?? row.y,
+      patch.w ?? row.w,
+      patch.h ?? row.h,
+      patch.rotation !== undefined ? Number(patch.rotation) : row.rotation,
+      id,
+    );
+    void table;
+    return requireTable(id);
+  });
 }
 
 /** Bulk-save a whole layout in one transaction (drag-and-drop auto-save). */
@@ -317,16 +293,16 @@ export function saveLayout(tables: (TableLayoutInput & { id: string })[]): void 
 }
 
 export function deleteTable(id: string): void {
-  const table = requireTable(id);
-  if (table.orderId) throw badRequest(`Table ${table.label} has a live ticket — close it first`);
   tx(() => {
+    const table = requireTable(id);
+    if (table.orderId) throw badRequest(`Table ${table.label} has a live ticket — close it first`);
+    const history = ["orders", "table_sessions", "table_visit_requests", "service_requests", "guest_reviews", "waitlist_parties", "reservations", "quiz_participants"];
+    if (history.some(name => get(`SELECT 1 FROM ${name} WHERE table_id = ? LIMIT 1`, id)) || get("SELECT 1 FROM quiz_matches WHERE challenger_table_id = ? OR opponent_table_id = ? LIMIT 1", id, id)) {
+      throw badRequest("This table has historical activity. Keep it to preserve customer and archived records; you can edit its label or layout");
+    }
     run("UPDATE qr_tokens SET table_id = NULL WHERE table_id = ?", id);
     run("DELETE FROM tables WHERE id = ?", id);
   });
-}
-
-function clampPercent(value: number): number {
-  return Math.max(0, Math.min(100, Number(value) || 0));
 }
 
 /** Occupancy snapshot for the floor plan header and the exec dashboard. */

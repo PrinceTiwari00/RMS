@@ -12,15 +12,13 @@ import { getSections, getTables, floorStats } from "@/server/floor";
 import { getActiveOrders } from "@/server/orders";
 import { metrics as kdsMetrics } from "@/server/kitchen";
 import { inventoryMetrics } from "@/server/inventory";
-import { hostSummary } from "@/server/hosting";
 import { laborSummary } from "@/server/labor";
-import { purchasingSummary } from "@/server/purchasing";
 import { getBusinessDay } from "@/server/reports";
 import { getStaff } from "@/server/staff";
 import { isDemoMode } from "@/lib/session";
 import { currentTenantScope } from "@/db/client";
 import { getTenantById } from "@/server/tenant";
-import { businessDateNow, nowStamp, today } from "@/domain/time";
+import { atClock, businessDateNow, nowStamp, shiftDate, today } from "@/domain/time";
 import type { BootstrapState, Metrics, SessionUser, TenantIdentity } from "@/types";
 
 /** Headline numbers for the dashboard strip. Cheap enough to poll every few seconds. */
@@ -49,17 +47,15 @@ export function buildMetrics(): Metrics {
   const floor = floorStats();
   const stock = inventoryMetrics();
   const kds = kdsMetrics();
-  const host = hostSummary();
   const settings = getSettings();
   const labor = laborSummary(date, date, { min: settings.laborTargetMin, max: settings.laborTargetMax });
 
   const waste = Number(
     get<{ total: number }>(
-      "SELECT COALESCE(SUM(quantity * ii.unit_cost * 100), 0) AS total FROM waste_log w JOIN inventory_items ii ON ii.id = w.inventory_item_id WHERE date(w.created_at) = ?",
-      today(),
+      "SELECT COALESCE(SUM(quantity * ii.unit_cost), 0) AS total FROM waste_log w JOIN inventory_items ii ON ii.id = w.inventory_item_id WHERE COALESCE(w.business_date,date(w.created_at)) = ?",
+      date,
     )?.total ?? 0,
   );
-  const purchasing = purchasingSummary();
   const openHelpRequests = Number(
     get<{ n: number }>("SELECT COUNT(*) AS n FROM service_requests WHERE status IN ('open','acknowledged')")?.n ?? 0,
   );
@@ -87,19 +83,18 @@ export function buildMetrics(): Metrics {
     outOfStock: stock.outOfStock,
     pendingKds: kds.byStation.reduce((total, station) => total + station.pending, 0),
     lateKds: kds.lateTickets,
-    waitlistCount: host.waiting,
-    reservationsToday: host.reservationsToday,
     laborHoursToday: labor.hours,
     laborCostToday: labor.burdenedCost,
     laborPercentToday: labor.laborPercent,
     staffClockedIn: labor.clockedInNow,
-    openPoCount: purchasing.draft + purchasing.approved + purchasing.sent,
     wasteToday: Math.round(waste),
     openHelpRequests,
     pendingQrOrders,
     avgReviewRating: reviewStats?.avg ? Math.round(Number(reviewStats.avg) * 10) / 10 : 0,
     reviewCount: Number(reviewStats?.n ?? 0),
     floorHealth,
+    readyForPickup: Number(get<{ n: number }>("SELECT COALESCE(SUM(i.quantity),0) AS n FROM order_items i JOIN orders o ON o.id=i.order_id WHERE o.status IN ('sent','closed') AND i.is_void=0 AND i.kds_status='READY' AND i.sent_at IS NOT NULL AND i.picked_up_at IS NULL AND i.served_at IS NULL")?.n ?? 0),
+    waterRequestsServed: Number(get<{ n: number }>("SELECT COUNT(*) AS n FROM service_requests WHERE request_type='water' AND fulfilled_at>=? AND fulfilled_at<?", atClock(date, "04:00"), atClock(shiftDate(date, 1), "04:00"))?.n ?? 0),
   };
 }
 

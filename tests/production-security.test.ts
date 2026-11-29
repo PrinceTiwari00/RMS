@@ -7,7 +7,6 @@ import { clockInByEmployee, clockOutByEmployee } from "@/server/labor";
 import { payGuestOrder } from "@/server/customer";
 import { forwardStoredPayments } from "@/server/checkout";
 import { checkTcpConnection, discoverEscPos } from "@/server/hardware";
-import { sendPo, retryTransmission } from "@/server/purchasing";
 import { tenantDirectoryEnabled } from "@/server/tenant";
 
 const originalMode = process.env.RMS_ENV;
@@ -54,8 +53,6 @@ describe("production security regressions", () => {
     delete process.env.RMS_ENV;
     expect(() => payGuestOrder("token", "order", { method: "wallet" })).toThrow(/verification is not configured/);
     expect(() => forwardStoredPayments(null)).toThrow(/not configured/);
-    expect(() => sendPo("po", "auto", null)).toThrow(/transport is not configured/);
-    expect(() => retryTransmission("transmission", null)).toThrow(/transport is not configured/);
   });
 
   it("blocks arbitrary server-network probes outside demo", async () => {
@@ -73,7 +70,7 @@ describe("production security regressions", () => {
   });
 
   it("has a page for every static sidebar destination", () => {
-    const shell = fs.readFileSync("src/components/AppShell.tsx", "utf8");
+    const shell = fs.readFileSync("src/domain/navigation.ts", "utf8");
     for (const [, href] of shell.matchAll(/href: "(\/[^"]+)"/g)) {
       if (href.startsWith("/kds/")) continue;
       const roots = ["src/app/(staff)", "src/app/(theatre)", "src/app"];

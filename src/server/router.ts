@@ -22,6 +22,7 @@ import type { SessionUser } from "./identity";
 export { ApiError, badRequest, conflict, forbidden, notFound, tooManyRequests, unauthorized };
 
 export interface RouteContext {
+  guestCredential: string | null;
   params: Record<string, string>;
   query: URLSearchParams;
   body: Record<string, unknown>;
@@ -85,6 +86,7 @@ function match(
 }
 
 export interface DispatchInput {
+  guestCredential?: string | null;
   method: string;
   segments: string[];
   query: URLSearchParams;
@@ -127,6 +129,7 @@ export async function dispatch(input: DispatchInput): Promise<DispatchResult> {
 
     try {
       const result = await candidate.handler({
+        guestCredential: input.guestCredential ?? null,
         params,
         query: input.query,
         body: input.body,
@@ -162,7 +165,8 @@ export function errorResponse(error: unknown): NextResponse {
   // Domain rules raise plain Errors for illegal transitions / validation.
   const isDomain =
     error instanceof TypeError || error instanceof RangeError ? false : error instanceof Error;
-  if (isDomain && !message.includes("SQLITE")) {
+  const code = error instanceof Error && "code" in error ? String(error.code) : "";
+  if (isDomain && !code && !message.includes("SQLITE")) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
   console.error("[rms] unhandled API error", error);

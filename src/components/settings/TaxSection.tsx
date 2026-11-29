@@ -79,7 +79,7 @@ export function TaxSection({ draft, onChange, onChangeMany, categories, canEdit 
                 options={[{ value: "0", label: "Tax exclusive" }, { value: "1", label: "Tax inclusive" }]}
                 disabled={!canEdit}
               />
-              <p className="mt-1.5 text-[11px] text-ink-faint">
+              <p className="mt-1.5 text-xs text-ink-faint">
                 {draft.vat_inclusive === "1" ? "Tax is extracted from the menu price." : "Tax is added on top of the menu price."}
               </p>
             </div>
@@ -87,8 +87,8 @@ export function TaxSection({ draft, onChange, onChangeMany, categories, canEdit 
 
           <div className="mt-4 flex items-center justify-between gap-3 border-t border-rule pt-3">
             <div>
-              <h3 className="text-[12px] font-extrabold text-ink">Item-specific tax mapping</h3>
-              <p className="text-[11px] text-ink-faint">More specific category rules take priority over the default rate.</p>
+              <h3 className="text-xs font-extrabold text-ink">Item-specific tax mapping</h3>
+              <p className="text-xs text-ink-faint">More specific category rules take priority over the default rate.</p>
             </div>
             <AddRowButton
               disabled={!canEdit}
@@ -149,7 +149,7 @@ export function TaxSection({ draft, onChange, onChangeMany, categories, canEdit 
                                 categoryIds: selected ? rule.categoryIds.filter((id) => id !== category.id) : [...rule.categoryIds, category.id],
                               })
                             }
-                            className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-40 ${
+                            className={`rounded-full border px-2.5 py-1 text-xs font-bold transition-colors disabled:opacity-40 ${
                               selected ? "border-brand-300 bg-brand-50 text-brand-700" : "border-rule bg-paper-raised text-ink-soft hover:bg-paper-sunken"
                             }`}
                           >
@@ -158,7 +158,7 @@ export function TaxSection({ draft, onChange, onChangeMany, categories, canEdit 
                         );
                       })}
                     </div>
-                    {!rule.categoryIds.length && <p className="mt-2 text-[11px] font-semibold text-warn">Select at least one category for this rule to match.</p>}
+                    {!rule.categoryIds.length && <p className="mt-2 text-xs font-semibold text-warn">Select at least one category for this rule to match.</p>}
                   </div>
                 )}
               </article>
@@ -194,8 +194,8 @@ export function TaxSection({ draft, onChange, onChangeMany, categories, canEdit 
               />
             </div>
             <div className="mt-3 rounded-xl bg-brand-50 p-3 text-center">
-              <p className="text-[11px] font-semibold text-brand-700">Example</p>
-              <p className="mt-1 text-[12px] font-extrabold text-brand-800">
+              <p className="text-xs font-semibold text-brand-700">Example</p>
+              <p className="mt-1 text-xs font-extrabold text-brand-800">
                 {draft.auto_gratuity_percent}% added for {draft.auto_gratuity_threshold}+ guests
               </p>
             </div>
@@ -216,8 +216,8 @@ export function TaxSection({ draft, onChange, onChangeMany, categories, canEdit 
                     draft.tip_payout === option.id ? "border-brand-400 bg-brand-50" : "border-rule hover:bg-paper-sunken"
                   }`}
                 >
-                  <span className="text-[12px] font-extrabold text-ink">{option.title}</span>
-                  <span className="mt-1 block text-[10px] leading-relaxed text-ink-faint">{option.text}</span>
+                  <span className="text-xs font-extrabold text-ink">{option.title}</span>
+                  <span className="mt-1 block text-caption leading-relaxed text-ink-faint">{option.text}</span>
                 </button>
               ))}
             </div>
@@ -235,7 +235,7 @@ export function TaxSection({ draft, onChange, onChangeMany, categories, canEdit 
                 type="button"
                 disabled={!canEdit}
                 onClick={() => onChange("tip_presets", active ? tips.filter((tip) => tip !== percent).join(",") : [...tips, percent].sort((a, b) => a - b).join(","))}
-                className={`flex h-11 min-w-16 items-center justify-center rounded-xl border px-3 text-[14px] font-extrabold transition-all disabled:opacity-40 ${
+                className={`flex h-11 min-w-16 items-center justify-center rounded-xl border px-3 text-base font-extrabold transition-all disabled:opacity-40 ${
                   active ? "border-brand-500 bg-brand-500 text-white shadow-sm" : "border-rule bg-white text-ink-soft hover:border-brand-300"
                 }`}
               >
@@ -250,7 +250,7 @@ export function TaxSection({ draft, onChange, onChangeMany, categories, canEdit 
               disabled={!canEdit}
               title="Remove preset"
               onClick={() => onChange("tip_presets", tips.filter((tip) => tip !== percent).join(","))}
-              className="flex h-11 items-center gap-2 rounded-xl border border-brand-500 bg-brand-50 px-3 text-[14px] font-extrabold text-brand-700"
+              className="flex h-11 items-center gap-2 rounded-xl border border-brand-500 bg-brand-50 px-3 text-base font-extrabold text-brand-700"
             >
               {percent}%<Icon name="close" className="size-3" />
             </button>
@@ -266,13 +266,13 @@ export function TaxSection({ draft, onChange, onChangeMany, categories, canEdit 
                 onChange("tip_presets", [...new Set([...tips, value])].sort((a, b) => a - b).join(","));
                 setCustomTip("");
               }}
-              className="h-full bg-paper-sunken px-3 text-[11px] font-bold text-brand-700 disabled:opacity-40"
+              className="h-full bg-paper-sunken px-3 text-xs font-bold text-brand-700 disabled:opacity-40"
             >
               Add
             </button>
           </div>
         </div>
-        <p className="mt-2 text-[11px] text-ink-faint">Selected: {tips.length ? tips.map((tip) => `${tip}%`).join(" · ") : "No presets — custom tips only"}</p>
+        <p className="mt-2 text-xs text-ink-faint">Selected: {tips.length ? tips.map((tip) => `${tip}%`).join(" · ") : "No presets — custom tips only"}</p>
       </Panel>
 
       <Panel
@@ -300,7 +300,7 @@ export function TaxSection({ draft, onChange, onChangeMany, categories, canEdit 
         </div>
         <div className="overflow-x-auto">
           <div className="min-w-[850px]">
-            <div className="grid grid-cols-[minmax(160px,1fr)_130px_130px_150px_90px_70px_36px] items-center gap-3 border-b border-rule px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-ink-faint">
+            <div className="grid grid-cols-[minmax(160px,1fr)_130px_130px_150px_90px_70px_36px] items-center gap-3 border-b border-rule px-2 pb-2 text-caption font-bold uppercase tracking-wider text-ink-faint">
               <span>Fee name</span><span>Calculation</span><span>Amount / rate</span><span>Order channel</span><span>Taxable</span><span>Active</span><span />
             </div>
             {surcharges.map((rule) => (
@@ -311,7 +311,7 @@ export function TaxSection({ draft, onChange, onChangeMany, categories, canEdit 
                 </select>
                 <div className="relative">
                   <input className="field tnum !pr-9 !py-2" type="number" min={0} step="0.01" value={rule.value} disabled={!canEdit} onChange={(event) => patchSurcharge(rule.id, { value: Number(event.target.value) })} />
-                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-ink-faint">{rule.kind === "percent" ? "%" : draft.currency_symbol}</span>
+                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-ink-faint">{rule.kind === "percent" ? "%" : draft.currency_symbol}</span>
                 </div>
                 <select className="field !py-2" value={rule.appliesTo} disabled={!canEdit} onChange={(event) => patchSurcharge(rule.id, { appliesTo: event.target.value as SurchargeRule["appliesTo"] })}>
                   <option value="all">All orders</option><option value="delivery">Delivery</option><option value="takeout">Takeout</option><option value="card">Card payments</option>

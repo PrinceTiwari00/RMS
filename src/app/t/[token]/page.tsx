@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { GuestOrdering } from "./guest-ordering";
+import { VisitGate } from "./visit-gate";
 
 export const metadata: Metadata = {
   title: "Table ordering — Terai Kitchen & Bar",
@@ -13,5 +13,5 @@ interface GuestPageProps {
 /** Public, token-scoped table ordering. No staff session is required. */
 export default async function GuestPage({ params }: GuestPageProps) {
   const { token } = await params;
-  return <GuestOrdering token={token} />;
+  return <VisitGate token={token} />;
 }

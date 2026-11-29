@@ -13,7 +13,7 @@
  * tender, which is what makes card tip-adjust and the nightly payout possible.
  * Cash may over-tender (that is change); a card or wallet may not.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, errorMessage, qs } from "@/lib/api";
 import { usePoll, useStore } from "@/lib/store";
@@ -86,11 +86,11 @@ const SPLIT_MODES = [
 let draftSequence = 0;
 
 export function CheckoutView({ orderId }: { orderId: string }) {
-  const { allowed } = useStore();
+  const { allowed, state } = useStore();
   const router = useRouter();
   const canPay = allowed("pos.checkout");
 
-  const { data } = usePoll<OrderResponse>(`orders/${orderId}`, { interval: 4000 });
+  const { data, error: loadError, reload } = usePoll<OrderResponse>(`orders/${orderId}`, { interval: 4000 });
   const [drafts, setDrafts] = useState<DraftTender[]>([]);
   const [splitMode, setSplitMode] = useState<(typeof SPLIT_MODES)[number]["id"]>("none");
   const [buckets, setBuckets] = useState<SplitBucket[]>([]);
@@ -98,6 +98,8 @@ export function CheckoutView({ orderId }: { orderId: string }) {
   const [qr, setQr] = useState<{ payload: string; dataUrl: string; due: number } | null>(null);
   const [closed, setClosed] = useState<CloseResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const closeLock = useRef(false);
+  const paymentRequest = useRef<{ fingerprint: string; id: string } | null>(null);
 
   const order = data?.order;
 
@@ -118,7 +120,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
     }
     let live = true;
     void api
-      .get<{ buckets: SplitBucket[] }>(`orders/${orderId}/split?${qs({ mode: splitMode })}`)
+      .get<{ buckets: SplitBucket[] }>(`orders/${orderId}/split${qs({ mode: splitMode })}`)
       .then((response) => {
         if (live) setBuckets(response.buckets);
       })
@@ -130,7 +132,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
     };
   }, [orderId, splitMode]);
 
-  const due = order?.total ?? 0;
+  const due = order?.status === "closed" ? 0 : Math.max(0,(order?.total ?? 0)-(order?.tenders.filter(payment=>payment.status==="captured").reduce((sum,payment)=>sum+payment.amount,0)??0));
 
   /** Drafts converted to the paisa-denominated tenders the API expects. */
   const tenders = useMemo(
@@ -188,19 +190,26 @@ export function CheckoutView({ orderId }: { orderId: string }) {
 
   const close = useCallback(
     async (force: boolean) => {
-      if (!order) return;
+      if (!order || closeLock.current) return;
+      const note = force ? window.prompt("Why are you closing before the kitchen is ready?")?.trim() : "";
+      if (force && !note) return;
+      const managerPin = tenders.some((tender) => tender.method === "comp") && !allowed("admin.users") ? window.prompt("Manager PIN to approve the complimentary tender") ?? undefined : undefined;
+      closeLock.current = true;
       setBusy(true);
       try {
-        const result = await api.post<CloseResult>(`orders/${orderId}/close`, { tenders, force, note: "" });
+        const fingerprint = JSON.stringify({tenders,force,note,managerPin});
+        if (paymentRequest.current?.fingerprint !== fingerprint) paymentRequest.current = { fingerprint, id: crypto.randomUUID() };
+        const result = await api.post<CloseResult>(`orders/${orderId}/close`, { tenders, force, note, managerPin, requestId: paymentRequest.current.id });
         setClosed(result);
         toast(`Check closed · change ${formatMoney(result.changeDue)}`, "ok");
       } catch (error) {
         toast(errorMessage(error), "late");
       } finally {
+        closeLock.current = false;
         setBusy(false);
       }
     },
-    [order, orderId, tenders],
+    [order, orderId, tenders, allowed],
   );
 
   if (closed) return <Receipt result={closed} onDone={() => router.push("/pos")} onFloor={() => router.push("/floor")} />;
@@ -208,15 +217,15 @@ export function CheckoutView({ orderId }: { orderId: string }) {
   if (!data || !order) {
     return (
       <div className="p-6">
-        <Empty title="Loading the check…" icon="cash" />
+        <Empty title={loadError ? "Unable to load this check" : "Loading the check…"} hint={loadError ?? undefined} icon="cash" />
+        {loadError && <Button onClick={() => void reload()}>Try again</Button>}
       </div>
     );
   }
 
   const needsForce = order.sentAt !== null && !order.allReady;
   const shortTender = summary.remaining > 0;
-  const overNonCash =
-    summary.overTendered && !tenders.some((tender) => tender.method === "cash") && tenders.length > 0;
+  const overNonCash = tenders.filter((tender) => tender.method !== "cash").reduce((sum, tender) => sum + tender.amount, 0) > due;
 
   return (
     <div className="grid min-h-[calc(100vh-49px)] grid-cols-1 gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_440px]">
@@ -238,7 +247,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
         </div>
 
         {needsForce && (
-          <div className="flex items-start gap-2 rounded-xl border border-late/35 bg-late-soft px-3 py-2.5 text-[12px] text-late">
+          <div className="flex items-start gap-2 rounded-xl border border-late/35 bg-late-soft px-3 py-2.5 text-xs text-late">
             <Icon name="alert" className="mt-0.5 size-4 shrink-0" />
             <span>
               <strong>Not every item is ready.</strong> Closing now needs a manager override, and the kitchen will keep
@@ -258,7 +267,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
           {order.discounts.length > 0 && (
             <div className="mt-3 border-t border-rule pt-2">
               {order.discounts.map((discount) => (
-                <p key={discount.id} className="flex justify-between text-[12px] text-ink-soft">
+                <p key={discount.id} className="flex justify-between text-xs text-ink-soft">
                   <span>
                     Discount · {discount.reason} · {discount.approvedBy}
                   </span>
@@ -287,7 +296,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
             </div>
 
             {buckets.length === 0 ? (
-              <p className="text-[12px] text-ink-faint">
+              <p className="text-xs text-ink-faint">
                 One payment for the whole table. Choose a split to see what each guest owes — VAT and service charge are
                 shared out proportionally, never duplicated.
               </p>
@@ -295,18 +304,18 @@ export function CheckoutView({ orderId }: { orderId: string }) {
               <div className="grid gap-2 sm:grid-cols-2">
                 {buckets.map((bucket, index) => (
                   <div key={bucket.key} className="rounded-xl border border-rule bg-paper px-3 py-2">
-                    <p className="flex items-baseline justify-between gap-2 text-[13px] font-extrabold text-ink">
+                    <p className="flex items-baseline justify-between gap-2 text-sm font-extrabold text-ink">
                       <span>{bucket.label || `Guest ${index + 1}`}</span>
                       <span className="tnum">{formatMoney(bucket.total)}</span>
                     </p>
-                    <p className="tnum text-[11px] text-ink-faint">
+                    <p className="tnum text-xs text-ink-faint">
                       {bucket.lines.length} item{bucket.lines.length === 1 ? "" : "s"} · VAT{" "}
                       {formatMoney(bucket.vat)}
                       {bucket.serviceCharge > 0 && ` · SC ${formatMoney(bucket.serviceCharge)}`}
                     </p>
                     <ul className="mt-1 space-y-0.5">
                       {bucket.lines.slice(0, 4).map((line) => (
-                        <li key={line.id} className="flex justify-between gap-2 text-[11px] text-ink-soft">
+                        <li key={line.id} className="flex justify-between gap-2 text-xs text-ink-soft">
                           <span className="truncate">
                             {line.quantity > 1 ? `${line.quantity}× ` : ""}
                             {line.name}
@@ -315,7 +324,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
                         </li>
                       ))}
                       {bucket.lines.length > 4 && (
-                        <li className="text-[11px] text-ink-faint">+ {bucket.lines.length - 4} more</li>
+                        <li className="text-xs text-ink-faint">+ {bucket.lines.length - 4} more</li>
                       )}
                     </ul>
                   </div>
@@ -330,7 +339,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
       <div className="flex flex-col gap-3">
         <Card title="Amount due" icon="cash" accent="var(--color-brand-500)">
           <p className="tnum text-4xl font-black tracking-tight text-ink">{formatMoney(due)}</p>
-          <dl className="mt-2 space-y-1 text-[12px]">
+          <dl className="mt-2 space-y-1 text-xs">
             <MoneyRow label="Subtotal" value={order.subtotal} />
             {order.discount > 0 && <MoneyRow label="Discount" value={-order.discount} tone="var(--color-late)" />}
             <MoneyRow label="VAT" value={order.vat} />
@@ -351,9 +360,11 @@ export function CheckoutView({ orderId }: { orderId: string }) {
         {canPay && (
           <>
             <Card title="Tenders" icon="cash" action={<span className="tnum text-xs text-ink-faint">{tenders.length} entered</span>}>
+              <p className="mb-4 rounded-lg border border-brand-200 bg-brand-50 p-3 text-xs leading-relaxed text-brand-800">Record money already collected. Confirm cash received or verify payment in your terminal or provider app. RMS does not charge cards or verify wallet settlement.</p>
+              {order.tenders.some(payment=>payment.status==="captured" && payment.paymentCategory) && <div className="mb-3 space-y-1 rounded-lg bg-paper-sunken p-3 text-sm"><p className="font-semibold">Recorded payments</p>{order.tenders.filter(payment=>payment.status==="captured" && payment.paymentCategory).map(payment=><p key={payment.id} className="flex justify-between gap-3"><span>{payment.paymentCategory==="cash"?"Cash":"Bank / Online"}</span><span className="tnum">{formatMoney(payment.amount+payment.tip)}</span></p>)}</div>}
               <div className="mb-2 flex flex-wrap gap-1.5">
                 {TENDER_METHODS.map((method) => (
-                  <button key={method.id} type="button" onClick={() => addDraft(method.id)} className="btn btn-soft !py-1.5 !text-xs">
+                  <button key={method.id} type="button" disabled={busy || order.status==="closed" || order.status==="voided"} onClick={() => addDraft(method.id)} className="btn btn-soft !py-1.5 !text-xs">
                     <span aria-hidden="true">{method.icon}</span>
                     {method.label}
                   </button>
@@ -361,7 +372,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
               </div>
 
               {drafts.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-rule px-3 py-4 text-center text-[12px] text-ink-faint">
+                <p className="rounded-lg border border-dashed border-rule px-3 py-4 text-center text-xs text-ink-faint">
                   Pick a payment method to begin. Split payment is just more than one tender.
                 </p>
               ) : (
@@ -384,7 +395,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
 
             {/* Running totals for the tender stack */}
             <Card>
-              <dl className="space-y-1.5 text-[13px]">
+              <dl className="space-y-1.5 text-sm">
                 <div className="flex justify-between">
                   <dt className="text-ink-soft">Applied</dt>
                   <dd className="tnum font-extrabold text-ink">{formatMoney(summary.applied)}</dd>
@@ -408,7 +419,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
                   </div>
                 )}
                 {remaining === 0 && summary.changeDue === 0 && tenders.length > 0 && (
-                  <div className="flex items-center gap-2 rounded-lg bg-ok-soft px-2.5 py-2 text-[13px] font-extrabold text-ok">
+                  <div className="flex items-center gap-2 rounded-lg bg-ok-soft px-2.5 py-2 text-sm font-extrabold text-ok">
                     <Icon name="check" className="size-4" />
                     Paid exactly
                   </div>
@@ -416,13 +427,13 @@ export function CheckoutView({ orderId }: { orderId: string }) {
               </dl>
 
               {overNonCash && (
-                <p className="mt-2 flex items-start gap-2 rounded-lg bg-late-soft px-2.5 py-2 text-[11px] font-semibold text-late">
+                <p className="mt-2 flex items-start gap-2 rounded-lg bg-late-soft px-2.5 py-2 text-xs font-semibold text-late">
                   <Icon name="alert" className="mt-0.5 size-3.5 shrink-0" />
                   A card or wallet tender cannot exceed the amount due. Only cash gives change.
                 </p>
               )}
               {shortTender && tenders.length > 0 && (
-                <p className="mt-2 text-[11px] text-ink-faint">
+                <p className="mt-2 text-xs text-ink-faint">
                   Short by {formatMoney(remaining)} — add another tender to finish the split.
                 </p>
               )}
@@ -441,7 +452,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
                     : `Close check · ${formatMoney(summary.applied)}`}
                 </Button>
 
-                {needsForce && (
+                {needsForce && allowed("reports.zreport") && (
                   <Button
                     variant="danger"
                     className="w-full"
@@ -453,14 +464,14 @@ export function CheckoutView({ orderId }: { orderId: string }) {
                   </Button>
                 )}
 
-                <Button variant="soft" className="w-full" onClick={() => void loadQr()}>
+                {state?.demoMode && <Button variant="soft" className="w-full" onClick={() => void loadQr()}>
                   <Icon name="qr" className="size-4" />
-                  Show wallet QR for the balance
-                </Button>
+                  Preview demo payment QR
+                </Button>}
               </div>
 
               {exposure && exposure.held > 0 && (
-                <p className="mt-2 text-[11px] text-ink-faint">
+                <p className="mt-2 text-xs text-ink-faint">
                   Store-and-forward: {formatMoney(exposure.held)} held of a {formatMoney(exposure.limit)} cap ·{" "}
                   {formatMoney(exposure.available)} available.
                 </p>
@@ -470,21 +481,20 @@ export function CheckoutView({ orderId }: { orderId: string }) {
         )}
       </div>
 
-      <Modal open={Boolean(qr)} onClose={() => setQr(null)} title="Scan to pay" width="max-w-sm">
+      <Modal open={Boolean(qr)} onClose={() => setQr(null)} title="Demo payment QR" width="max-w-sm">
         {qr && (
           <div className="flex flex-col items-center gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={qr.dataUrl} alt="EMV payment QR code" className="size-64 rounded-xl border border-rule" />
             <p className="tnum text-2xl font-black text-ink">{formatMoney(qr.due)}</p>
-            <p className="text-center text-[12px] text-ink-faint">
-              Dynamic EMVCo merchant-presented code for the outstanding balance. Any compliant wallet or banking app in
-              Nepal can read it.
+            <p className="text-center text-xs text-ink-faint">
+              Sample QR only. It is not connected to a merchant payment account and does not confirm a transfer.
             </p>
-            <code className="max-h-16 w-full overflow-auto rounded-lg bg-paper-sunken p-2 text-[10px] break-all text-ink-soft">
+            <code className="max-h-16 w-full overflow-auto rounded-lg bg-paper-sunken p-2 text-caption break-all text-ink-soft">
               {qr.payload}
             </code>
             <Button variant="primary" className="w-full" onClick={() => addDraft("wallet")}>
-              Record as a wallet tender
+              Add a demo wallet tender
             </Button>
           </div>
         )}
@@ -497,23 +507,23 @@ function LineRow({ line }: { line: OrderLine }) {
   return (
     <div className="flex items-start gap-3 py-2">
       {line.seat > 0 && (
-        <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-paper-sunken text-[11px] font-black text-ink-soft">
+        <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-paper-sunken text-xs font-black text-ink-soft">
           {line.seat}
         </span>
       )}
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[13px] font-bold text-ink">
+        <p className="truncate text-sm font-bold text-ink">
           {line.quantity > 1 && <span className="tnum text-ink-faint">{line.quantity}× </span>}
           {line.name}
         </p>
         {line.modifiers.map((modifier) => (
-          <p key={modifier.id} className="truncate text-[11px] text-ink-faint">
+          <p key={modifier.id} className="truncate text-xs text-ink-faint">
             {modifier.groupName}: {modifier.name}
           </p>
         ))}
-        {line.note && <p className="truncate text-[11px] italic text-ink-faint">“{line.note}”</p>}
+        {line.note && <p className="truncate text-xs italic text-ink-faint">“{line.note}”</p>}
       </div>
-      <span className="tnum shrink-0 text-[13px] font-extrabold text-ink">{formatMoney(line.lineTotal)}</span>
+      <span className="tnum shrink-0 text-sm font-extrabold text-ink">{formatMoney(line.lineTotal)}</span>
     </div>
   );
 }
@@ -560,11 +570,11 @@ function TenderCard({
   return (
     <div className="rounded-xl border border-rule bg-paper px-3 py-2.5">
       <div className="flex items-center gap-2">
-        <span className="text-[15px]" aria-hidden="true">
+        <span className="text-lg" aria-hidden="true">
           {method?.icon}
         </span>
-        <span className="text-[13px] font-extrabold text-ink">{method?.label ?? draft.method}</span>
-        <span className="tnum ml-auto text-[13px] font-black text-ink">{formatMoney(amountPaisa)}</span>
+        <span className="text-sm font-extrabold text-ink">{method?.label ?? draft.method}</span>
+        <span className="tnum ml-auto text-sm font-black text-ink">{formatMoney(amountPaisa)}</span>
         <button type="button" onClick={onRemove} className="text-ink-faint transition-colors hover:text-late" title="Remove tender">
           <Icon name="trash" className="size-4" />
         </button>
@@ -603,7 +613,7 @@ function TenderCard({
               key={suggestion.amount}
               type="button"
               onClick={() => onPatch({ amount: toRupees(suggestion.amount).toFixed(2) })}
-              className="btn btn-soft !px-2 !py-1 !text-[11px]"
+              className="btn btn-soft !px-2 !py-1 !text-xs"
             >
               {suggestion.label}
             </button>
@@ -612,7 +622,7 @@ function TenderCard({
             <button
               type="button"
               onClick={() => onPatch({ amount: toRupees(remaining).toFixed(2) })}
-              className="btn btn-ghost !px-2 !py-1 !text-[11px]"
+              className="btn btn-ghost !px-2 !py-1 !text-xs"
             >
               Balance {formatMoney(remaining)}
             </button>
@@ -622,13 +632,13 @@ function TenderCard({
 
       {tips.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-1">
-          <span className="text-[10px] font-bold uppercase tracking-wide text-ink-faint">Tip</span>
+          <span className="text-caption font-bold uppercase tracking-wide text-ink-faint">Tip</span>
           {tips.map((tip) => (
             <button
               key={tip.percent}
               type="button"
               onClick={() => onPatch({ tip: toRupees(tip.amount).toFixed(0) })}
-              className={`btn !px-2 !py-1 !text-[11px] ${toPaisa(Number(draft.tip) || 0) === tip.amount ? "btn-primary" : "btn-ghost"}`}
+              className={`btn !px-2 !py-1 !text-xs ${toPaisa(Number(draft.tip) || 0) === tip.amount ? "btn-primary" : "btn-ghost"}`}
             >
               {tip.percent}% · {formatMoney(tip.amount)}
             </button>
@@ -670,7 +680,7 @@ function TenderCard({
       )}
 
       {exceedsAvailable && (
-        <p className="mt-2 flex items-start gap-2 rounded-lg bg-warn-soft px-2 py-1.5 text-[11px] font-semibold text-warn">
+        <p className="mt-2 flex items-start gap-2 rounded-lg bg-warn-soft px-2 py-1.5 text-xs font-semibold text-warn">
           <Icon name="alert" className="mt-0.5 size-3.5 shrink-0" />
           Exceeds the store-and-forward cap of {formatMoney(exposure?.available ?? 0)}. Take cash or split it.
         </p>
@@ -688,18 +698,18 @@ function Receipt({ result, onDone, onFloor }: { result: CloseResult; onDone: () 
           <Icon name="check" className="size-7" />
         </span>
         <h1 className="text-xl font-extrabold text-ink">Check closed</h1>
-        <p className="text-[13px] text-ink-soft">
+        <p className="text-sm text-ink-soft">
           {result.tableLabel ? `Table ${result.tableLabel}` : "Ticket"} · Check #{result.checkNumber ?? "—"}
         </p>
 
         {result.changeDue > 0 && (
           <div className="mt-2 w-full rounded-xl bg-ok-soft px-4 py-3">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-ok">Give change</p>
+            <p className="text-xs font-bold uppercase tracking-wide text-ok">Give change</p>
             <p className="tnum text-3xl font-black text-ok">{formatMoney(result.changeDue)}</p>
           </div>
         )}
 
-        <dl className="mt-2 w-full space-y-1 text-left text-[12px]">
+        <dl className="mt-2 w-full space-y-1 text-left text-xs">
           <div className="flex justify-between">
             <dt className="text-ink-soft">Subtotal</dt>
             <dd className="tnum font-semibold">{formatMoney(result.subtotal)}</dd>
@@ -740,7 +750,7 @@ function Receipt({ result, onDone, onFloor }: { result: CloseResult; onDone: () 
 
         <div className="mt-2 w-full space-y-1 border-t border-rule pt-2 text-left">
           {result.tenders.map((tender) => (
-            <p key={tender.id} className="flex justify-between text-[12px]">
+            <p key={tender.id} className="flex justify-between text-xs">
               <span className="text-ink-soft">
                 {tender.method}
                 {tender.label ? ` · ${tender.label}` : ""}
@@ -751,13 +761,13 @@ function Receipt({ result, onDone, onFloor }: { result: CloseResult; onDone: () 
           ))}
         </div>
 
-        <p className="mt-2 text-[11px] text-ink-faint">
+        <p className="mt-2 text-xs text-ink-faint">
           {result.stockMovements} stock movement{result.stockMovements === 1 ? "" : "s"} posted to the inventory ledger.
         </p>
       </div>
 
       <Card title="Receipt" icon="receipt" className="scroll-y max-h-[320px]">
-        <div className="font-mono text-[11px] leading-relaxed text-ink-soft">
+        <div className="font-mono text-xs leading-relaxed text-ink-soft">
           {result.receipt.map((line, index) => (
             <p
               key={`${line.label}-${index}`}

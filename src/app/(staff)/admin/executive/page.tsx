@@ -1,4 +1,5 @@
 "use client";
+import { PageLoadError } from "@/components/PageLoadError";
 
 /**
  * Screen 19 — Executive Financial Dashboard.
@@ -71,7 +72,7 @@ export default function ExecutivePage() {
   const [to, setTo] = useState("");
 
   const query = rangeQuery(preset, from, to);
-  const { data } = usePoll<ExecutiveResponse>(`reports/executive?${query}`, { interval: 30000 });
+  const { data, error, reload } = usePoll<ExecutiveResponse>(`reports/executive${query}`, { interval: 30000 });
   const { data: overview, reload: reloadOverview } = usePoll<OverviewResponse>("overview", { interval: 4000 });
 
   useLiveEvents(
@@ -105,6 +106,8 @@ export default function ExecutivePage() {
     [report],
   );
 
+  if (error) return <PageLoadError error={error} onRetry={reload} />;
+
   if (!report) {
     return (
       <div className="p-6">
@@ -125,7 +128,7 @@ export default function ExecutivePage() {
       <div className="flex flex-wrap items-center gap-3">
         <div>
           <h1 className="text-[19px] font-extrabold text-ink">Executive Dashboard & Live Overview</h1>
-          <p className="text-[12px] text-ink-faint">
+          <p className="text-xs text-ink-faint">
             {report.range.label} · {formatDay(report.range.from)} → {formatDay(report.range.to)} · {report.range.days} day
             {report.range.days === 1 ? "" : "s"}
           </p>
@@ -149,7 +152,7 @@ export default function ExecutivePage() {
         <Card className="border-brand-200 bg-gradient-to-br from-paper-raised to-brand-50/40">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-[11px] font-black uppercase tracking-wider text-brand-600">Live Operations Overview</p>
+              <p className="text-xs font-black uppercase tracking-wider text-brand-600">Live Operations Overview</p>
               <p className="text-xs text-ink-soft">Real-time floor, kitchen, QR queue, and guest satisfaction</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -157,40 +160,40 @@ export default function ExecutivePage() {
                 {overview.metrics.floorHealth}
               </Chip>
               <Link href="/floor" className="btn btn-soft !py-1 !text-xs">Live Floor →</Link>
-              <Link href="/kds/all" className="btn btn-soft !py-1 !text-xs">KDS All →</Link>
+              <Link href="/kitchen" className="btn btn-soft !py-1 !text-xs">Kitchen →</Link>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-xl border border-rule bg-paper-raised p-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-ink-faint">Floor Occupancy</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-ink-faint">Floor Occupancy</p>
               <p className="tnum mt-1 text-2xl font-black text-ink">
                 {overview.metrics.occupiedTables}/{overview.metrics.totalTables}
               </p>
-              <p className="text-[11px] text-ink-soft">{overview.metrics.occupancy}% occupied</p>
+              <p className="text-xs text-ink-soft">{overview.metrics.occupancy}% occupied</p>
             </div>
             <div className="rounded-xl border border-rule bg-paper-raised p-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-ink-faint">Total Orders Today</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-ink-faint">Total Orders Today</p>
               <p className="tnum mt-1 text-2xl font-black text-ink">
                 {overview.metrics.checksToday + overview.metrics.openOrders + overview.metrics.sentOrders}
               </p>
-              <p className="text-[11px] text-ink-soft">
+              <p className="text-xs text-ink-soft">
                 {overview.metrics.sentOrders + overview.metrics.openOrders} active · {overview.pendingQrOrders.length} QR awaiting
               </p>
             </div>
             <div className="rounded-xl border border-rule bg-paper-raised p-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-ink-faint">Live Sales Today</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-ink-faint">Live Sales Today</p>
               <p className="tnum mt-1 text-2xl font-black text-brand-600">
                 {formatMoneyShort(overview.metrics.salesToday)}
               </p>
-              <p className="text-[11px] text-ink-soft">{overview.metrics.checksToday} settled checks</p>
+              <p className="text-xs text-ink-soft">{overview.metrics.checksToday} settled checks</p>
             </div>
             <div className="rounded-xl border border-rule bg-paper-raised p-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-ink-faint">Guest Rating & Help</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-ink-faint">Guest Rating & Help</p>
               <p className="tnum mt-1 text-2xl font-black text-ink">
                 {(overview.metrics.reviewCount ?? 0) > 0 ? `${overview.metrics.avgReviewRating} ★` : "—"}
               </p>
-              <p className="text-[11px] text-ink-soft">
+              <p className="text-xs text-ink-soft">
                 {overview.metrics.reviewCount ?? 0} reviews · {overview.serviceRequests.length} active help calls
               </p>
             </div>
@@ -198,7 +201,7 @@ export default function ExecutivePage() {
 
           {overview.reviews.length > 0 && (
             <div className="mt-3 border-t border-rule pt-3">
-              <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-ink-faint">Recent Guest Feedback</p>
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-faint">Recent Guest Feedback</p>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {overview.reviews.slice(0, 4).map((rev) => (
                   <div key={rev.id} className="rounded-xl border border-rule bg-paper-raised p-2.5 text-xs">
@@ -207,9 +210,9 @@ export default function ExecutivePage() {
                       <span className="font-black text-ember-500">{"★".repeat(rev.rating)}</span>
                     </div>
                     {rev.tags.length > 0 && (
-                      <p className="mt-1 truncate text-[10px] font-semibold text-brand-600">{rev.tags.join(" · ")}</p>
+                      <p className="mt-1 truncate text-caption font-semibold text-brand-600">{rev.tags.join(" · ")}</p>
                     )}
-                    {rev.comment && <p className="mt-1 line-clamp-2 text-[11px] text-ink-soft">“{rev.comment}”</p>}
+                    {rev.comment && <p className="mt-1 line-clamp-2 text-xs text-ink-soft">“{rev.comment}”</p>}
                   </div>
                 ))}
               </div>
@@ -259,22 +262,22 @@ export default function ExecutivePage() {
             hint={`Target band ${LABOR_TARGET.min}–${LABOR_TARGET.max}%. Includes overtime at 1.5×.`}
           />
           <div className="rounded-xl border-2 border-rule bg-paper px-3 py-2.5">
-            <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Prime cost</p>
+            <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Prime cost</p>
             <p className="tnum mt-1 text-3xl font-black leading-none text-ink">{kpis.primeCostPercent.toFixed(1)}%</p>
-            <p className="tnum mt-1 text-[13px] font-bold text-ink-soft">{formatMoney(kpis.primeCost)}</p>
+            <p className="tnum mt-1 text-sm font-bold text-ink-soft">{formatMoney(kpis.primeCost)}</p>
             <Meter
               value={kpis.primeCostPercent}
               max={100}
               tone={kpis.primeCostPercent > 65 ? "var(--color-late)" : kpis.primeCostPercent > 60 ? "var(--color-warn)" : "var(--color-ok)"}
             />
-            <p className="mt-1.5 text-[11px] leading-snug text-ink-faint">
+            <p className="mt-1.5 text-xs leading-snug text-ink-faint">
               {kpis.primeCostPercent <= 60
                 ? "Comfortably inside the 60% ceiling — margin is intact."
                 : kpis.primeCostPercent <= 65
                   ? "Above the 60% ceiling. Check portioning and the schedule before it hardens."
                   : "Well over target. Every rupee of sales is leaving less behind."}
             </p>
-            <dl className="mt-2 space-y-1 border-t border-rule pt-2 text-[11px]">
+            <dl className="mt-2 space-y-1 border-t border-rule pt-2 text-xs">
               <Row label="Gross sales" value={formatMoney(kpis.grossSales)} />
               <Row label="Discounts given" value={`− ${formatMoney(kpis.discounts)}`} tone="var(--color-late)" />
               <Row label={`Voids (${kpis.voids})`} value={`− ${formatMoney(kpis.voidAmount)}`} tone="var(--color-late)" />
@@ -287,7 +290,7 @@ export default function ExecutivePage() {
 
         {kpis.laborHealth !== "target" && (
           <p
-            className="mt-3 flex items-start gap-2 rounded-lg px-3 py-2 text-[12px] font-semibold"
+            className="mt-3 flex items-start gap-2 rounded-lg px-3 py-2 text-xs font-semibold"
             style={{
               background: kpis.laborHealth === "over" ? "var(--color-late-soft)" : "var(--color-warn-soft)",
               color: kpis.laborHealth === "over" ? "#96271a" : "#8a5d10",
@@ -351,7 +354,7 @@ export default function ExecutivePage() {
               />
               <ul className="w-full space-y-1">
                 {report.channelMix.map((entry) => (
-                  <li key={entry.channel} className="flex items-center gap-2 text-[12px]">
+                  <li key={entry.channel} className="flex items-center gap-2 text-xs">
                     <span className="size-2.5 rounded-full" style={{ background: CHANNEL_TONES[entry.channel] ?? "var(--color-ink-faint)" }} />
                     <span className="flex-1 truncate font-semibold text-ink-soft">{entry.label}</span>
                     <span className="tnum text-ink-faint">{entry.checks} checks</span>
@@ -438,7 +441,7 @@ export default function ExecutivePage() {
                     <td className="tnum text-right text-ink-faint">{formatMoney(day.openingFloat)}</td>
                     <td>
                       <span
-                        className="inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold"
+                        className="inline-flex rounded-full px-2 py-0.5 text-xs font-bold"
                         style={{
                           background: day.status === "closed" ? "var(--color-ok-soft)" : "var(--color-warn-soft)",
                           color: day.status === "closed" ? "#1f6b43" : "#8a5d10",
@@ -447,7 +450,7 @@ export default function ExecutivePage() {
                         {day.status}
                       </span>
                     </td>
-                    <td className="text-[12px] text-ink-faint">{day.closedAt ? day.closedAt.slice(0, 16) : "—"}</td>
+                    <td className="text-xs text-ink-faint">{day.closedAt ? day.closedAt.slice(0, 16) : "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -469,7 +472,7 @@ function PrimeBadge({ percent }: { percent: number }) {
   const label = percent > 65 ? "Over target" : percent > 60 ? "Watch" : "Healthy";
   return (
     <span
-      className="tnum flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-black"
+      className="tnum flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-black"
       style={{
         background: tone === "late" ? "var(--color-late-soft)" : tone === "warn" ? "var(--color-warn-soft)" : "var(--color-ok-soft)",
         color: tone === "late" ? "#96271a" : tone === "warn" ? "#8a5d10" : "#1f6b43",
@@ -505,15 +508,15 @@ function CostGauge({
   return (
     <div className="rounded-xl border border-rule bg-paper px-3 py-2.5">
       <div className="flex items-baseline justify-between gap-2">
-        <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
-        <p className="tnum text-[11px] font-bold" style={{ color: delta > 0 ? "var(--color-late)" : "var(--color-ok)" }}>
+        <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
+        <p className="tnum text-xs font-bold" style={{ color: delta > 0 ? "var(--color-late)" : "var(--color-ok)" }}>
           {delta === 0 ? "flat" : `${delta > 0 ? "▲" : "▼"} ${Math.abs(delta).toFixed(1)} pts`}
         </p>
       </div>
       <p className="tnum mt-1 text-3xl font-black leading-none" style={{ color: tone }}>
         {percent.toFixed(1)}%
       </p>
-      <p className="tnum mt-0.5 text-[13px] font-bold text-ink-soft">{formatMoney(amount)}</p>
+      <p className="tnum mt-0.5 text-sm font-bold text-ink-soft">{formatMoney(amount)}</p>
 
       {/* Bar with the target band marked out. */}
       <div className="relative mt-2 h-2.5 w-full overflow-hidden rounded-full bg-paper-sunken">
@@ -523,11 +526,11 @@ function CostGauge({
         />
         <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${Math.min(100, (percent / scaleMax) * 100)}%`, background: tone }} />
       </div>
-      <p className="tnum mt-1 text-[10px] font-semibold text-ink-faint">
+      <p className="tnum mt-1 text-caption font-semibold text-ink-faint">
         Target {target.min}–{target.max}%
       </p>
-      <p className="mt-1.5 text-[11px] leading-snug text-ink-faint">{hint}</p>
-      <p className="mt-1 text-[11px] font-semibold" style={{ color: tone }}>
+      <p className="mt-1.5 text-xs leading-snug text-ink-faint">{hint}</p>
+      <p className="mt-1 text-xs font-semibold" style={{ color: tone }}>
         {over
           ? `${(percent - target.max).toFixed(1)} points over the ceiling`
           : under

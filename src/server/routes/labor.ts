@@ -36,6 +36,7 @@ import { getSettings } from "@/server/settings";
 import { bool, has, int, nullableStr, oneOf, optStr, q, qBool, qInt, required, str } from "@/server/coerce";
 import { businessDateNow, shiftDate, startOfWeek, today, weekDates } from "@/domain/time";
 import { LABOR_TARGET } from "@/domain/labor";
+import { can } from "@/domain/permissions";
 
 const SWAP_DECISIONS = ["approved", "denied"] as const;
 
@@ -172,13 +173,13 @@ route("GET", "timeclock", "admin.timeclock", ({ query }) => {
 route("POST", "timeclock/clock-in", null, ({ body, user }) => {
   const employeeId = str(body, "employeeId") || user.id;
   const entry = clockInByEmployee(employeeId, user);
-  return { entry, clockedIn: getClockedIn() };
+  return { entry, clockedIn: can(user.permissions, "admin.timeclock") ? getClockedIn() : getClockedIn().filter((item) => item.employeeId === user.id) };
 });
 
 route("POST", "timeclock/clock-out", null, ({ body, user }) => {
   const employeeId = str(body, "employeeId") || user.id;
   const entry = clockOutByEmployee(employeeId, user);
-  return { entry, clockedIn: getClockedIn() };
+  return { entry, clockedIn: can(user.permissions, "admin.timeclock") ? getClockedIn() : getClockedIn().filter((item) => item.employeeId === user.id) };
 });
 
 route("POST", "timeclock/entries/:id/close", "admin.timeclock", ({ params, body, user }) => ({
@@ -191,7 +192,7 @@ route("PATCH", "timeclock/entries/:id", "admin.timeclock", ({ params, body, user
     params.id,
     {
       clockIn: optStr(body, "clockIn"),
-      clockOut: has(body, "clockOut") ? nullableStr(body, "clockOut") ?? undefined : undefined,
+      clockOut: has(body, "clockOut") ? nullableStr(body, "clockOut") : undefined,
       breakMinutes: has(body, "breakMinutes") ? int(body, "breakMinutes") : undefined,
       otApproved: has(body, "otApproved") ? bool(body, "otApproved") : undefined,
     },

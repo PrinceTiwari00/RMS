@@ -74,7 +74,7 @@ export function RangePicker({
             setShowCustom(false);
             onChange({ preset: entry.id, from: entry.from, to: entry.to });
           }}
-          className={`rounded-full px-3 py-1.5 text-[12px] font-bold transition-colors ${
+          className={`rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
             preset === entry.id ? "bg-ink text-white" : "bg-paper-sunken text-ink-soft hover:bg-rule"
           }`}
         >
@@ -85,7 +85,7 @@ export function RangePicker({
       <button
         type="button"
         onClick={() => setShowCustom((current) => !current)}
-        className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-bold transition-colors ${
+        className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
           preset === "custom" || showCustom ? "bg-brand-500 text-white" : "bg-paper-sunken text-ink-soft hover:bg-rule"
         }`}
         aria-expanded={showCustom}
@@ -98,16 +98,16 @@ export function RangePicker({
         <span className="flex items-center gap-1.5 rounded-full border border-rule bg-paper-raised px-2.5 py-1">
           <input
             type="date"
-            className="tnum bg-transparent text-[12px] font-semibold text-ink focus:outline-none"
+            className="tnum bg-transparent text-xs font-semibold text-ink focus:outline-none"
             value={from}
             max={to || today}
             aria-label="From date"
             onChange={(event) => onChange({ preset: "custom", from: event.target.value, to })}
           />
-          <span className="text-[11px] text-ink-faint">→</span>
+          <span className="text-xs text-ink-faint">→</span>
           <input
             type="date"
-            className="tnum bg-transparent text-[12px] font-semibold text-ink focus:outline-none"
+            className="tnum bg-transparent text-xs font-semibold text-ink focus:outline-none"
             value={to}
             min={from}
             max={today}
@@ -118,7 +118,7 @@ export function RangePicker({
       )}
 
       {active && (
-        <span className="tnum text-[11px] text-ink-faint">
+        <span className="tnum text-xs text-ink-faint">
           {active.from} → {active.to}
         </span>
       )}

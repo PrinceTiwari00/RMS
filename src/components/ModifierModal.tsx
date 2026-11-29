@@ -112,7 +112,7 @@ export function ModifierModal({
             <h2 className="truncate text-base font-extrabold text-ink">{item.name}</h2>
             <p className="mt-0.5 line-clamp-2 text-xs text-ink-faint">{item.description}</p>
             {item.allergens && (
-              <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-warn">
+              <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-warn">
                 <Icon name="alert" className="size-3.5" />
                 Allergens: {item.allergens}
               </p>
@@ -159,7 +159,7 @@ export function ModifierModal({
                   <button
                     type="button"
                     onClick={() => setIncludeUpsell((v) => !v)}
-                    className={`rounded-full px-3 py-1 text-[11px] font-extrabold transition-colors ${
+                    className={`rounded-full px-3 py-1 text-xs font-extrabold transition-colors ${
                       includeUpsell
                         ? "bg-ember-500 text-white"
                         : "border border-ember-300 bg-ember-50 text-ember-700 hover:bg-ember-100"
@@ -185,11 +185,11 @@ export function ModifierModal({
             return (
               <div key={group.id} className="mb-4 last:mb-0">
                 <div className="mb-1.5 flex items-baseline justify-between gap-2">
-                  <p className="text-[13px] font-bold text-ink">
+                  <p className="text-sm font-bold text-ink">
                     {group.name}
                     {group.isRequired && <span className="ml-1 text-late">*</span>}
                   </p>
-                  <span className={`text-[11px] font-semibold ${satisfied ? "text-ink-faint" : "text-late"}`}>
+                  <span className={`text-xs font-semibold ${satisfied ? "text-ink-faint" : "text-late"}`}>
                     {single
                       ? group.isRequired
                         ? "Required"
@@ -227,11 +227,11 @@ export function ModifierModal({
                         >
                           {on && <Icon name="check" className="size-2.5 text-white" />}
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">
+                        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
                           {option.name}
-                          {!option.isAvailable && <span className="ml-1.5 text-[11px] text-late">86'd</span>}
+                          {!option.isAvailable && <span className="ml-1.5 text-xs text-late">86'd</span>}
                         </span>
-                        <span className="tnum shrink-0 text-[12px] font-bold text-ink-soft">
+                        <span className="tnum shrink-0 text-xs font-bold text-ink-soft">
                           {option.price > 0 ? `+ ${formatMoney(option.price)}` : option.price < 0 ? `− ${formatMoney(-option.price)}` : "—"}
                         </span>
                       </button>
@@ -282,14 +282,14 @@ export function ModifierModal({
         {/* -------------------------------------------------------------- footer */}
         <div className="border-t border-rule px-4 py-3">
           {problems.length > 0 && (
-            <p className="mb-2 flex items-start gap-1.5 text-[12px] font-semibold text-late">
+            <p className="mb-2 flex items-start gap-1.5 text-xs font-semibold text-late">
               <Icon name="alert" className="mt-px size-3.5 shrink-0" />
               <span>{problems.join(" · ")}</span>
             </p>
           )}
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
-              <p className="tnum text-[11px] text-ink-faint">
+              <p className="tnum text-xs text-ink-faint">
                 {formatMoney(totals.unit)} each
                 {quantity > 1 && ` × ${quantity}`}
               </p>

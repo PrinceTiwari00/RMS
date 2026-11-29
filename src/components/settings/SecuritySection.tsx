@@ -43,9 +43,9 @@ export function SecuritySection({
           { label: "PIN policy", value: `${draft.pin_length} digits`, detail: draft.auto_lock_seconds === "0" ? "Auto-lock disabled" : `${draft.auto_lock_seconds}s auto-lock`, icon: "settings" as const },
         ].map((stat) => (
           <div key={stat.label} className="card p-3.5">
-            <span className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-ink-faint"><Icon name={stat.icon} className="size-3.5" />{stat.label}</span>
+            <span className="flex items-center gap-2 text-caption font-bold uppercase tracking-wider text-ink-faint"><Icon name={stat.icon} className="size-3.5" />{stat.label}</span>
             <p className="tnum mt-2 text-xl font-black leading-none text-ink">{stat.value}</p>
-            <p className="mt-1.5 text-[10px] text-ink-faint">{stat.detail}</p>
+            <p className="mt-1.5 text-caption text-ink-faint">{stat.detail}</p>
           </div>
         ))}
       </div>
@@ -59,19 +59,19 @@ export function SecuritySection({
         {!canManageRoles ? (
           <Notice tone="warn">You can change session security, but the role matrix requires the <strong>admin.users</strong> permission.</Notice>
         ) : roles.length === 0 ? (
-          <p className="py-6 text-center text-[12px] text-ink-faint">Loading roles and permissions…</p>
+          <p className="py-6 text-center text-xs text-ink-faint">Loading roles and permissions…</p>
         ) : (
           <>
             <div className="scroll-y max-h-[620px] overflow-x-auto rounded-xl border border-rule">
               <table className="w-full border-collapse text-left">
                 <thead className="sticky top-0 z-20 bg-paper-sunken shadow-[0_1px_0_var(--color-rule)]">
                   <tr>
-                    <th className="sticky left-0 z-30 min-w-[270px] bg-paper-sunken px-3 py-3 text-[10px] font-bold uppercase tracking-wider text-ink-faint">Capability</th>
+                    <th className="sticky left-0 z-30 min-w-[270px] bg-paper-sunken px-3 py-3 text-caption font-bold uppercase tracking-wider text-ink-faint">Capability</th>
                     {roles.map((role) => (
                       <th key={role.id} className="min-w-[128px] border-l border-rule px-3 py-2.5 align-top">
-                        <p className="truncate text-[11px] font-extrabold text-ink">{role.title}</p>
-                        <p className="mt-0.5 text-[9px] font-semibold text-ink-faint">{role.headcount} active · {role.permissions.length} granted</p>
-                        {!role.isSystem && <span className="mt-1 inline-block rounded-full bg-brand-50 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-brand-700">Custom</span>}
+                        <p className="truncate text-xs font-extrabold text-ink">{role.title}</p>
+                        <p className="mt-0.5 text-caption font-semibold text-ink-faint">{role.headcount} active · {role.permissions.length} granted</p>
+                        {!role.isSystem && <span className="mt-1 inline-block rounded-full bg-brand-50 px-1.5 py-0.5 text-caption font-bold uppercase tracking-wide text-brand-700">Custom</span>}
                       </th>
                     ))}
                   </tr>
@@ -84,8 +84,8 @@ export function SecuritySection({
               </table>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] text-ink-faint">Scroll horizontally to compare roles. General Manager's two administration permissions are locked to prevent lockout.</p>
-              <span className="text-[11px] font-bold text-brand-700">Save changes above to apply the matrix</span>
+              <p className="text-xs text-ink-faint">Scroll horizontally to compare roles. General Manager's two administration permissions are locked to prevent lockout.</p>
+              <span className="text-xs font-bold text-brand-700">Save changes above to apply the matrix</span>
             </div>
           </>
         )}
@@ -119,7 +119,7 @@ export function SecuritySection({
                 options={[{ value: "4", label: "4 digits" }, { value: "6", label: "6 digits" }]}
                 disabled={!canEdit}
               />
-              <p className="mt-2 text-[11px] leading-relaxed text-ink-faint">New and reset PINs must use this length. Existing staff can still sign in until their PIN is reset.</p>
+              <p className="mt-2 text-xs leading-relaxed text-ink-faint">New and reset PINs must use this length. Existing staff can still sign in until their PIN is reset.</p>
             </div>
           </div>
           <div className="mt-4 grid gap-2 sm:grid-cols-3">
@@ -129,8 +129,8 @@ export function SecuritySection({
               ["Live authorization", "Permissions read per request"],
             ].map(([title, detail]) => (
               <div key={title} className="rounded-xl bg-paper-sunken p-3">
-                <p className="flex items-center gap-1.5 text-[11px] font-extrabold text-ink"><Icon name="check" className="size-3.5 text-ok" />{title}</p>
-                <p className="mt-1 text-[10px] text-ink-faint">{detail}</p>
+                <p className="flex items-center gap-1.5 text-xs font-extrabold text-ink"><Icon name="check" className="size-3.5 text-ok" />{title}</p>
+                <p className="mt-1 text-caption text-ink-faint">{detail}</p>
               </div>
             ))}
           </div>
@@ -145,8 +145,8 @@ export function SecuritySection({
               ["Lock the screen when unattended", "A 30–60 second timeout works well on the floor."],
             ].map(([title, detail], index) => (
               <li key={title} className="flex gap-3">
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand-50 text-[10px] font-black text-brand-700">{index + 1}</span>
-                <div><p className="text-[12px] font-bold text-ink">{title}</p><p className="mt-0.5 text-[10px] leading-relaxed text-ink-faint">{detail}</p></div>
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand-50 text-caption font-black text-brand-700">{index + 1}</span>
+                <div><p className="text-xs font-bold text-ink">{title}</p><p className="mt-0.5 text-caption leading-relaxed text-ink-faint">{detail}</p></div>
               </li>
             ))}
           </ul>
@@ -171,13 +171,13 @@ function PermissionGroupRows({ group, roles, onToggle }: { group: PermissionCata
   return (
     <>
       <tr>
-        <td colSpan={roles.length + 1} className="sticky left-0 border-y border-rule bg-paper px-3 py-2 text-[9px] font-black uppercase tracking-[0.1em] text-brand-700">{group.label}</td>
+        <td colSpan={roles.length + 1} className="sticky left-0 border-y border-rule bg-paper px-3 py-2 text-caption font-black uppercase tracking-[0.1em] text-brand-700">{group.label}</td>
       </tr>
       {group.permissions.map((permission) => (
         <tr key={permission.key} className="group hover:bg-paper">
           <td className="sticky left-0 z-10 border-b border-rule bg-white px-3 py-2.5 group-hover:bg-paper">
-            <p className="text-[11px] font-bold text-ink">{permission.label}</p>
-            <code className="mt-0.5 block text-[9px] text-ink-faint">{permission.key}</code>
+            <p className="text-xs font-bold text-ink">{permission.label}</p>
+            <code className="mt-0.5 block text-caption text-ink-faint">{permission.key}</code>
           </td>
           {roles.map((role) => {
             const checked = role.permissions.includes(permission.key) || role.permissions.includes("*");
@@ -256,7 +256,7 @@ function RoleEditor({
           options={[{ value: "", label: "Start with no permissions" }, ...roles.map((role) => ({ value: role.id, label: role.title }))]}
         />
       </div>
-      <div className="mt-3 rounded-xl bg-paper-sunken p-3 text-[11px] text-ink-soft">
+      <div className="mt-3 rounded-xl bg-paper-sunken p-3 text-xs text-ink-soft">
         This role will start with <strong>{source?.permissions.length ?? 0} capabilities</strong>{source ? ` copied from ${source.title}` : ""}. You can refine every checkbox after it is created.
       </div>
     </Modal>

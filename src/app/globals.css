@@ -35,13 +35,13 @@
   --color-900: #3d1a0e;
 
   /* Paper surface (FOH + admin) */
-  --color-paper: #f7f5f2;
+  --color-paper: #f4f7f8;
   --color-paper-raised: #ffffff;
-  --color-paper-sunken: #efece7;
-  --color-ink: #12181c;
-  --color-ink-soft: #4a555e;
-  --color-ink-faint: #7b8792;
-  --color-rule: #e0dbd4;
+  --color-paper-sunken: #edf2f3;
+  --color-ink: #172b32;
+  --color-ink-soft: #465e67;
+  --color-ink-faint: #586f79;
+  --color-rule: #dce5e8;
 
   /* Theatre surface (BOH + CFD) */
   --color-stage: #0c1013;
@@ -68,12 +68,22 @@
   --color-station-bar: #3d6ea8;
   --color-station-dessert: #8a5aa8;
 
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto,
     "Helvetica Neue", "Noto Sans", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
     "Liberation Mono", monospace;
 
-  --radius-card: 14px;
+  /* Shared readable type scale, including dense operational screens. */
+  --text-caption: 0.8125rem;
+  --text-caption--line-height: 1.5;
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.5;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.55;
+  --text-base: 1rem;
+  --text-base--line-height: 1.6;
+
+  --radius-card: 18px;
   --radius-chip: 999px;
 }
 
@@ -104,8 +114,27 @@
     background: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
-    font-feature-settings: "tnum" 1, "cv05" 1;
+    font-size: 1rem;
+    line-height: 1.6;
+    font-feature-settings: "cv05" 1;
     -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  button, input, select, textarea {
+    font: inherit;
+  }
+
+  input, select, textarea {
+    scroll-margin-top: 6rem;
+  }
+
+  ::selection {
+    background: var(--color-brand-100);
+    color: var(--color-brand-900);
   }
 
   /* Tabular figures everywhere money and timers appear, so columns don't jitter. */
@@ -138,16 +167,28 @@
 }
 
 @layer components {
+  .rms-sidebar {
+    background: #102e2d;
+    border-color: #244643;
+    --color-ink: #f0f7f5;
+    --color-ink-soft: #c0d3cf;
+    --color-ink-faint: #a5bfba;
+    --color-rule: #2a4643;
+    --color-paper-raised: #102e2d;
+    --color-paper-sunken: #20423e;
+    --color-brand-300: #7cc3ba;
+  }
+
   /* ------------------------------------------------------------ paper surface */
   .card {
     background: var(--color-paper-raised);
     border: 1px solid var(--color-rule);
     border-radius: var(--radius-card);
-    box-shadow: 0 1px 2px rgb(18 24 28 / 0.04);
+    box-shadow: 0 2px 4px rgb(23 43 50 / 0.025), 0 8px 24px rgb(23 43 50 / 0.025);
   }
 
   .card-pad {
-    padding: 16px;
+    padding: 20px;
   }
 
   .chip {
@@ -155,10 +196,10 @@
     align-items: center;
     gap: 6px;
     border-radius: var(--radius-chip);
-    padding: 3px 10px;
-    font-size: 12px;
+    padding: 4px 10px;
+    font-size: var(--text-caption);
     font-weight: 600;
-    line-height: 1.35;
+    line-height: 1.5;
     white-space: nowrap;
   }
 
@@ -167,13 +208,15 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    border-radius: 10px;
-    padding: 9px 14px;
-    font-size: 14px;
+    min-height: 44px;
+    border-radius: 12px;
+    padding: 10px 16px;
+    font-size: var(--text-sm);
+    line-height: 1.4;
     font-weight: 600;
     border: 1px solid transparent;
     cursor: pointer;
-    transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.06s ease;
+    transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.06s ease;
     user-select: none;
   }
   .btn:active:not(:disabled) {
@@ -187,6 +230,7 @@
   .btn-primary {
     background: var(--color-brand-500);
     color: #fff;
+    box-shadow: 0 2px 3px rgb(7 46 42 / 0.1);
   }
   .btn-primary:hover:not(:disabled) {
     background: var(--color-brand-600);
@@ -221,12 +265,15 @@
 
   .field {
     width: 100%;
-    border-radius: 10px;
+    min-height: 46px;
+    border-radius: 12px;
     border: 1px solid var(--color-rule);
     background: var(--color-paper-raised);
-    padding: 9px 12px;
-    font-size: 14px;
+    padding: 10px 14px;
+    font-size: 1rem;
+    line-height: 1.5;
     color: var(--color-ink);
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
   }
   .field::placeholder {
     color: var(--color-ink-faint);
@@ -239,12 +286,10 @@
 
   .label {
     display: block;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--color-ink-faint);
-    margin-bottom: 5px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--color-ink-soft);
+    margin-bottom: 7px;
   }
 
   /* ----------------------------------------------------------- theatre (BOH) */
@@ -339,25 +384,25 @@
     width: 100%;
     border-collapse: separate;
     border-spacing: 0;
-    font-size: 13px;
+    font-size: var(--text-sm);
   }
   .grid-table thead th {
     position: sticky;
     top: 0;
     z-index: 1;
     background: var(--color-paper-sunken);
-    color: var(--color-ink-faint);
-    font-size: 11px;
+    color: var(--color-ink-soft);
+    font-size: var(--text-caption);
     font-weight: 700;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.035em;
     text-transform: uppercase;
     text-align: left;
-    padding: 8px 10px;
+    padding: 12px 14px;
     border-bottom: 1px solid var(--color-rule);
     white-space: nowrap;
   }
   .grid-table tbody td {
-    padding: 8px 10px;
+    padding: 13px 14px;
     border-bottom: 1px solid var(--color-rule);
     vertical-align: middle;
   }
@@ -379,6 +424,12 @@
   }
   .stage-table tbody tr:hover td {
     background: var(--color-stage-raised);
+  }
+
+  @media (max-width: 639px) {
+    .card-pad {
+      padding: 16px;
+    }
   }
 }
 

@@ -8,7 +8,7 @@
  */
 import { all, run, uuid } from "@/db/client";
 import type { Random } from "@/lib/rng";
-import { atClock, pad, shiftDate, today, weekdayName } from "@/domain/time";
+import { atClock, businessDateNow, pad, shiftDate, weekdayName } from "@/domain/time";
 import { percentOf, vatAmount } from "@/domain/money";
 import { splitHours, grossPay, totalLaborCost } from "@/domain/labor";
 
@@ -134,7 +134,7 @@ export function seedHistory(rnd: Random): void {
   let checkNumber = 700;
 
   for (let daysAgo = 14; daysAgo >= 1; daysAgo -= 1) {
-    const date = shiftDate(today(), -daysAgo);
+    const date = shiftDate(businessDateNow(), -daysAgo);
     const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
     const isWeekend = weekday === 5 || weekday === 6;
     const covers = rnd.int(isWeekend ? 118 : 74, isWeekend ? 168 : 112);

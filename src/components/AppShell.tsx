@@ -12,117 +12,32 @@
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useStore } from "@/lib/store";
-import { Avatar, Chip, Icon, Spinner, toast, type IconName, type Tone } from "@/components/ui";
+import { useLiveEvents, useStore } from "@/lib/store";
+import { Avatar, Button, Chip, Icon, Spinner, toast, type Tone } from "@/components/ui";
 import { formatMoneyShort } from "@/domain/money";
-import { today } from "@/domain/time";
+import { businessDateNow } from "@/domain/time";
 import type { Permission } from "@/domain/permissions";
+import { NotificationCenter } from "@/components/NotificationCenter";
 
-interface NavItem {
-  href: string;
-  label: string;
-  icon: IconName;
-  permission: Permission | null;
-  /** Extra badge count pulled from the live metrics. */
-  badge?: (metrics: NonNullable<ReturnType<typeof useStore>["state"]>["metrics"]) => number | string | null;
-}
-
-interface NavGroup {
-  label: string;
-  items: NavItem[];
-}
-
-const NAV: NavGroup[] = [
-  {
-    label: "Front of house",
-    items: [
-      { href: "/pos", label: "POS Terminal", icon: "pos", permission: "pos.open" },
-      {
-        href: "/floor",
-        label: "Floor Plan",
-        icon: "floor",
-        permission: "host.seat",
-        badge: (metrics) => ((metrics.openHelpRequests ?? 0) + (metrics.pendingQrOrders ?? 0) + metrics.dirtyTables) || null,
-      },
-      {
-        href: "/host",
-        label: "Host Stand",
-        icon: "host",
-        permission: "host.waitlist",
-        badge: (metrics) => metrics.waitlistCount || null,
-      },
-    ],
-  },
-  {
-    label: "Back of house",
-    items: [
-      {
-        href: "/kds/all",
-        label: "Kitchen Display",
-        icon: "kitchen",
-        permission: "kds.view",
-        badge: (metrics) => metrics.pendingKds || null,
-      },
-      { href: "/expo", label: "Expo Board", icon: "expo", permission: "kds.bump" },
-      { href: "/prep", label: "Prep Sheets", icon: "prep", permission: "kds.prep" },
-    ],
-  },
-  {
-    label: "Configuration",
-    items: [
-      { href: "/admin/menu", label: "Menu & Modifiers", icon: "menu", permission: "admin.menu" },
-      { href: "/admin/floorplan", label: "Floor Plan Builder", icon: "floor", permission: "admin.floorplan" },
-      { href: "/admin/users", label: "Users & Permissions", icon: "users", permission: "admin.users" },
-      { href: "/admin/qrcodes", label: "QR Codes", icon: "qr", permission: "admin.settings" },
-      { href: "/admin/settings", label: "Settings", icon: "settings", permission: "admin.settings" },
-    ],
-  },
-  {
-    label: "Inventory & supply",
-    items: [
-      {
-        href: "/admin/inventory",
-        label: "Inventory",
-        icon: "inventory",
-        permission: "admin.inventory",
-        badge: (metrics) => metrics.lowStock || null,
-      },
-      { href: "/admin/recipes", label: "Recipe Costing", icon: "recipe", permission: "admin.recipes" },
-      { href: "/admin/vendors", label: "Vendors & Orders", icon: "vendor", permission: "admin.purchasing" },
-      { href: "/admin/waste", label: "Waste & Counts", icon: "waste", permission: "admin.waste" },
-    ],
-  },
-  {
-    label: "Labour",
-    items: [
-      { href: "/admin/schedule", label: "Shift Scheduler", icon: "schedule", permission: "admin.schedule" },
-      { href: "/admin/timeclock", label: "Time Clock", icon: "clock", permission: "admin.timeclock" },
-    ],
-  },
-  {
-    label: "Analytics",
-    items: [
-      { href: "/admin/executive", label: "Executive Dashboard", icon: "chart", permission: "reports.executive" },
-      { href: "/admin/pmix", label: "Product Mix", icon: "matrix", permission: "reports.pmix" },
-      { href: "/admin/zreport", label: "Z-Report", icon: "report", permission: "reports.zreport" },
-    ],
-  },
-  {
-    label: "Displays",
-    items: [{ href: "/cfd", label: "Customer Display", icon: "display", permission: "guest.cfd" }],
-  },
-];
+import { NAV } from "@/domain/navigation";
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { state, loading, allowed, signOut, refresh } = useStore();
+  const { state, loading, error, allowed, signOut, refresh } = useStore();
   const pathname = usePathname();
   const router = useRouter();
   const [navOpen, setNavOpen] = useState(false);
+  useLiveEvents((event) => { if (["kds.updated", "order.updated", "attendance.updated"].includes(event.type)) void refresh(); }, { enabled: Boolean(state?.tenant) });
 
   // Bounce to the PIN pad if the session died underneath us.
   useEffect(() => {
-    if (!loading && !state?.user.id) router.replace("/login");
-  }, [loading, state, router]);
+    if (!loading && !state?.user.id && (!error || error === "authentication required")) router.replace("/login");
+  }, [loading, state, error, router]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setNavOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Close the mobile drawer on navigation.
   useEffect(() => setNavOpen(false), [pathname]);
@@ -150,11 +65,14 @@ export function AppShell({ children }: { children: ReactNode }) {
     };
   }, [state?.settings.autoLockSeconds, state?.user.id, signOut]);
 
+  if (!loading && !state && error && error !== "authentication required") {
+    return <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-6"><Icon name="alert" className="size-8 text-warn" /><h1 className="text-xl font-bold">Unable to load your workspace</h1><p role="alert" className="text-sm text-ink-soft">{error}</p><Button variant="primary" onClick={() => void refresh()}>Retry connection</Button><Link href="/login" className="text-sm font-bold text-brand-700">Return to sign in</Link></div>;
+  }
   if (loading || !state) {
     return (
       <div className="flex min-h-screen items-center justify-center gap-3 text-ink-faint">
         <Spinner />
-        <span className="text-sm font-semibold">Loading Terai Kitchen…</span>
+        <span className="text-sm font-semibold">Loading your restaurant…</span>
       </div>
     );
   }
@@ -167,18 +85,20 @@ export function AppShell({ children }: { children: ReactNode }) {
     items: group.items.filter((item) => !item.permission || allowed(item.permission)),
   })).filter((group) => group.items.length);
 
-  const station = pathname.startsWith("/kds/") ? pathname.split("/")[2] : null;
+  const currentPage = NAV.flatMap((group) => group.items).find((item) => item.href === pathname)?.label ?? (pathname.startsWith("/checkout/") ? "Payment & checkout" : "Restaurant workspace");
 
   return (
     <div className="flex min-h-screen">
+      <a href="#main-content" className="sr-only z-50 focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:rounded-lg focus:bg-white focus:p-3">Skip to content</a>
       {/* ---------------------------------------------------------------- sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[248px] shrink-0 flex-col border-r border-rule bg-paper-raised transition-transform lg:static lg:translate-x-0 ${
+        id="restaurant-navigation"
+        className={`rms-sidebar fixed inset-y-0 left-0 z-40 flex w-[272px] max-w-[calc(100vw-32px)] shrink-0 flex-col border-r transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
           navOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="flex items-center gap-2.5 border-b border-rule px-4 py-3.5">
-          <span className="flex size-9 items-center justify-center overflow-hidden rounded-xl bg-brand-500 text-base font-black text-white">
+        <div className="flex min-h-[88px] items-center gap-3 border-b border-rule px-5 py-5">
+          <span className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-brand-500 text-base font-bold text-white">
             {state.settings.logoDataUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={state.settings.logoDataUrl} alt="" className="size-full bg-white object-contain" />
@@ -187,35 +107,35 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </span>
           <div className="min-w-0">
-            <p className="truncate text-sm font-extrabold leading-tight text-ink">{state.restaurant.name}</p>
-            <p className="truncate text-[11px] text-ink-faint">{state.restaurant.tagline}</p>
+            <p className="truncate text-base font-bold leading-tight text-ink">{state.restaurant.name}</p>
+            <p className="mt-1 truncate text-caption text-ink-faint">{state.restaurant.tagline}</p>
           </div>
         </div>
 
-        <nav className="scroll-y flex-1 px-2.5 py-3">
+        <nav aria-label="Restaurant navigation" className="scroll-y flex-1 px-3 py-5">
           {groups.map((group) => (
-            <div key={group.label} className="mb-4">
-              <p className="mb-1 px-2 text-[10px] font-bold uppercase tracking-[0.09em] text-ink-faint">{group.label}</p>
-              <ul className="flex flex-col gap-0.5">
+            <div key={group.label} className="mb-6">
+              <p className="mb-2 px-3 text-caption font-semibold tracking-wide text-ink-faint">{group.label}</p>
+              <ul className="flex flex-col gap-1">
                 {group.items.map((item) => {
                   const active =
                     pathname === item.href ||
-                    (item.href.startsWith("/kds/") && pathname.startsWith("/kds/")) ||
                     (item.href.startsWith("/admin/") && pathname === item.href);
                   const badge = item.badge ? item.badge(metrics) : null;
                   return (
                     <li key={item.href}>
                       <Link
                         href={item.href}
-                        className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-semibold transition-colors ${
-                          active ? "bg-brand-500 text-white" : "text-ink-soft hover:bg-paper-sunken hover:text-ink"
+                        aria-current={active ? "page" : undefined}
+                        className={`flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors ${
+                          active ? "bg-brand-500 text-white shadow-sm ring-1 ring-inset ring-white/10" : "text-ink-soft hover:bg-paper-sunken hover:text-ink"
                         }`}
                       >
-                        <Icon name={item.icon} className="size-[18px] shrink-0" />
+                        <Icon name={item.icon} className="size-5 shrink-0" />
                         <span className="truncate">{item.label}</span>
                         {badge !== null && badge !== undefined && badge !== 0 && (
                           <span
-                            className="tnum ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                            className="tnum ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-caption font-bold"
                             style={{
                               background: active ? "rgba(255,255,255,0.24)" : "var(--color-ember-100)",
                               color: active ? "#fff" : "var(--color-ember-700)",
@@ -232,42 +152,21 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           ))}
 
-          {/* Per-station shortcuts for the kitchen crew. */}
-          {allowed("kds.view") && (
-            <div className="mb-4">
-              <p className="mb-1 px-2 text-[10px] font-bold uppercase tracking-[0.09em] text-ink-faint">Stations</p>
-              <ul className="flex flex-col gap-0.5">
-                {state.stations.map((entry) => (
-                  <li key={entry.id}>
-                    <Link
-                      href={`/kds/${entry.id}`}
-                      className={`flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-semibold transition-colors ${
-                        station === entry.id ? "bg-stage text-white" : "text-ink-soft hover:bg-paper-sunken hover:text-ink"
-                      }`}
-                    >
-                      <span className="size-2.5 shrink-0 rounded-full" style={{ background: entry.color }} />
-                      {entry.name}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
         </nav>
 
-        <div className="border-t border-rule px-3 py-3">
+        <div className="border-t border-rule px-4 py-4">
           <div className="flex items-center gap-2.5">
             <Avatar name={state.user.name} initials={state.user.initials} color={state.user.color} size={34} />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[13px] font-bold text-ink">{state.user.name}</p>
-              <p className="truncate text-[11px] text-ink-faint">{state.user.roleTitle}</p>
+              <p className="truncate text-sm font-bold text-ink">{state.user.name}</p>
+              <p className="truncate text-xs text-ink-faint">{state.user.roleTitle}</p>
             </div>
             <button
               type="button"
               onClick={() => void signOut()}
               title="Sign out"
               aria-label="Sign out"
-              className="rounded-lg p-1.5 text-ink-faint hover:bg-paper-sunken hover:text-late"
+              className="flex size-11 shrink-0 items-center justify-center rounded-xl text-ink-faint hover:bg-paper-sunken hover:text-late"
             >
               <Icon name="logout" className="size-[18px]" />
             </button>
@@ -286,56 +185,63 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* ------------------------------------------------------------------ main */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-rule bg-paper-raised/95 px-4 py-2.5 backdrop-blur">
+        <header className="sticky top-0 z-20 flex min-h-[76px] items-center gap-3 border-b border-rule bg-paper-raised/95 px-4 py-3 backdrop-blur sm:px-6">
           <button
             type="button"
             aria-label="Open navigation"
-            className="rounded-lg p-1.5 text-ink-soft hover:bg-paper-sunken lg:hidden"
+            aria-expanded={navOpen}
+            aria-controls="restaurant-navigation"
+            className="flex size-11 shrink-0 items-center justify-center rounded-xl text-ink-soft hover:bg-paper-sunken lg:hidden"
             onClick={() => setNavOpen(true)}
           >
             <Icon name="menu" className="size-5" />
           </button>
 
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="hidden text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint sm:inline">
-              {today()}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="truncate text-base font-bold tracking-tight">{currentPage}</p>
+            <span className="hidden text-xs font-medium text-ink-faint sm:inline">
+              {businessDateNow()}
             </span>
             {state.tenant && (
-              <Chip tone="neutral">
-                <span className="font-mono text-[10px]">{state.tenant.code}</span>
-              </Chip>
+              <span className="hidden 2xl:inline-flex"><Chip tone="neutral">
+                <span className="font-mono text-caption">{state.tenant.code}</span>
+              </Chip></span>
             )}
-            <Chip tone={metrics.openOrders + metrics.sentOrders > 0 ? "brand" : "neutral"} dot>
+            <span className="hidden xl:inline-flex"><Chip tone={metrics.openOrders + metrics.sentOrders > 0 ? "brand" : "neutral"} dot>
               {metrics.openOrders + metrics.sentOrders} open ticket{metrics.openOrders + metrics.sentOrders === 1 ? "" : "s"}
-            </Chip>
-            <Chip tone={metrics.dirtyTables > 0 ? "warn" : "neutral"}>
+            </Chip></span>
+            <span className="hidden 2xl:inline-flex"><Chip tone={metrics.dirtyTables > 0 ? "warn" : "neutral"}>
               {metrics.occupiedTables}/{metrics.totalTables} tables
-            </Chip>
+            </Chip></span>
           </div>
 
           <div className="ml-auto flex items-center gap-2">
-            <LiveBadge tone={metrics.lateKds > 0 ? "late" : "ok"}>
+            <NotificationCenter />
+            <span className="hidden 2xl:inline-flex"><LiveBadge tone={metrics.lateKds > 0 ? "late" : "ok"}>
               {metrics.lateKds > 0 ? `${metrics.lateKds} late` : "Kitchen on time"}
-            </LiveBadge>
+            </LiveBadge></span>
             <div className="hidden text-right sm:block">
               <p className="tnum text-sm font-extrabold leading-none text-ink">{formatMoneyShort(metrics.netSalesToday)}</p>
-              <p className="text-[11px] text-ink-faint">
+              <p className="text-xs text-ink-faint">
                 {metrics.checksToday} checks · avg {formatMoneyShort(metrics.averageCheck)}
               </p>
             </div>
             <button
               type="button"
-              onClick={() => void refresh().then(() => toast("Refreshed", "ok"))}
+              onClick={() => void refresh()}
               title="Refresh now"
               aria-label="Refresh now"
-              className="rounded-lg p-1.5 text-ink-faint hover:bg-paper-sunken hover:text-ink"
+              className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-rule text-ink-soft hover:bg-paper-sunken hover:text-ink"
             >
               <Icon name="refresh" className="size-[18px]" />
             </button>
           </div>
         </header>
 
-        <main className="min-w-0 flex-1">{children}</main>
+        {state.demoMode && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-amber-200/70 bg-warn-soft/70 px-4 py-2.5 text-caption text-ink-soft sm:px-6"><span><strong className="font-semibold">Demo workspace</strong> · Sample accounts and transactions. Use a separate clean restaurant for real service.</span><Link href="/platform" className="shrink-0 font-semibold text-brand-700 hover:underline">Platform console →</Link></div>}
+        {error && <div role="alert" className="border-b border-amber-200 bg-warn-soft px-4 py-3 text-sm"><strong>Workspace update failed.</strong> {error} <button type="button" className="ml-2 font-bold underline" onClick={() => void refresh()}>Retry</button></div>}
+        {allowed("pos.serve") && (metrics.readyForPickup ?? 0) > 0 && pathname !== "/service" && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-800"><span className="flex items-center gap-2 font-bold"><Icon name="expo" className="size-4" />{metrics.readyForPickup} dish{metrics.readyForPickup === 1 ? " is" : "es are"} ready at the kitchen pass.</span><Link href="/service" className="font-extrabold underline">Collect food →</Link></div>}
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1">{children}</main>
       </div>
     </div>
   );

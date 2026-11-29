@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { get, scalar } from "@/db/client";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { get, scalar, resetConnection } from "@/db/client";
 import { ensureDatabase } from "@/db/boot";
 import { initializeProduction, productionSetupStatus } from "@/server/bootstrap";
 import { signInWithPin } from "@/server/staff";
@@ -7,12 +10,16 @@ import { signInWithPin } from "@/server/staff";
 const previousEnvironment = process.env.RMS_ENV;
 const previousSecret = process.env.RMS_SECRET_KEY;
 const previousToken = process.env.RMS_SETUP_TOKEN;
+const previousControl = process.env.RMS_CONTROL_DB_PATH;
+const previousDatabase = process.env.RMS_DB_PATH;
 const setupToken = "test-only-production-setup-token-0123456789abcdef";
 const managerPin = "642810";
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rms-bootstrap-"));
 
 describe("production first-run bootstrap", () => {
   beforeAll(() => {
     process.env.RMS_DB_PATH = ":memory:";
+    process.env.RMS_CONTROL_DB_PATH = path.join(directory, "control.db");
     process.env.RMS_ENV = "production";
     process.env.RMS_SECRET_KEY = "test-only-production-session-secret-0123456789abcdef";
     delete process.env.RMS_SETUP_TOKEN;
@@ -20,6 +27,13 @@ describe("production first-run bootstrap", () => {
   });
 
   afterAll(() => {
+    resetConnection();
+    if (path.dirname(directory) !== path.resolve(os.tmpdir()) || !path.basename(directory).startsWith("rms-bootstrap-")) throw new Error("Unexpected test directory");
+    fs.rmSync(directory, { recursive: true, force: true });
+    if (previousControl === undefined) delete process.env.RMS_CONTROL_DB_PATH;
+    else process.env.RMS_CONTROL_DB_PATH = previousControl;
+    if (previousDatabase === undefined) delete process.env.RMS_DB_PATH;
+    else process.env.RMS_DB_PATH = previousDatabase;
     if (previousEnvironment === undefined) delete process.env.RMS_ENV;
     else process.env.RMS_ENV = previousEnvironment;
     if (previousSecret === undefined) delete process.env.RMS_SECRET_KEY;

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { ensureDatabase } from "@/db/boot";
-import { can } from "@/domain/permissions";
+import { landingFor } from "@/domain/permissions";
 import { platformSetupRequired } from "@/server/platform";
 import { currentStaffContext } from "@/server/request-tenant";
 
@@ -23,23 +23,5 @@ export default async function IndexPage() {
     if (platformSetupRequired()) redirect("/platform");
     redirect("/login");
   }
-  const user = context.user;
-
-  const landing: { href: string; permission: Parameters<typeof can>[1] | null }[] = [
-    { href: "/pos", permission: "pos.open" },
-    { href: "/floor", permission: "host.seat" },
-    { href: "/host", permission: "host.waitlist" },
-    { href: "/kds/grill", permission: "kds.view" },
-    { href: "/expo", permission: "kds.bump" },
-    { href: "/prep", permission: "kds.prep" },
-    { href: "/admin/menu", permission: "admin.menu" },
-    { href: "/admin/inventory", permission: "admin.inventory" },
-    { href: "/admin/schedule", permission: "admin.schedule" },
-    { href: "/admin/executive", permission: "reports.executive" },
-    { href: "/admin/settings", permission: "admin.settings" },
-    { href: "/cfd", permission: "guest.cfd" },
-  ];
-
-  const target = landing.find((entry) => !entry.permission || can(user.permissions, entry.permission));
-  redirect(target ? target.href : "/login");
+  redirect(landingFor(context.user.permissions));
 }

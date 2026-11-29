@@ -103,15 +103,15 @@ export default function UsersPage() {
     <div className="page">
       <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[10px] font-black uppercase tracking-[0.09em] text-brand-600">Restaurant administration</p>
+          <p className="text-caption font-black uppercase tracking-[0.09em] text-brand-600">Restaurant administration</p>
           <h1 className="text-2xl font-black text-ink">Users &amp; Permissions</h1>
-          <p className="mt-0.5 text-[12px] text-ink-faint">
+          <p className="mt-0.5 text-xs text-ink-faint">
             {active.length} active employee{active.length === 1 ? "" : "s"} · {roles.length} roles · PINs are hashed and
             never shown again
             {state?.tenant ? ` · ${state.tenant.name}` : ""}
           </p>
           {plan && (
-            <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-faint">
+            <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-faint">
               <Chip tone="neutral">{plan.plan.name} plan</Chip>
               <span className="tnum font-semibold text-ink-soft">
                 {plan.activeStaff}
@@ -132,7 +132,7 @@ export default function UsersPage() {
               key={key}
               type="button"
               onClick={() => setTab(key)}
-              className={`rounded-lg px-3 py-1.5 text-[12px] font-bold transition-colors ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
                 tab === key ? "bg-brand-500 text-white" : "bg-paper-raised text-ink-soft hover:text-ink"
               }`}
             >
@@ -154,13 +154,13 @@ export default function UsersPage() {
       </header>
 
       {error && (
-        <p role="alert" className="mb-3 rounded-xl bg-late-soft px-3 py-2.5 text-[12px] font-semibold text-late">
+        <p role="alert" className="mb-3 rounded-xl bg-late-soft px-3 py-2.5 text-xs font-semibold text-late">
           {error}
         </p>
       )}
 
       {atSeatLimit && (
-        <p className="mb-3 rounded-xl border border-warn/25 bg-warn-soft px-3 py-2.5 text-[12px] font-semibold text-warn">
+        <p className="mb-3 rounded-xl border border-warn/25 bg-warn-soft px-3 py-2.5 text-xs font-semibold text-warn">
           This restaurant has reached the {plan?.plan.name} plan&apos;s seat limit of {plan?.staffLimit} active staff.
           Deactivate someone you no longer schedule, or ask your platform administrator to change the plan.
         </p>
@@ -234,7 +234,7 @@ function AddEmployee({
 
   return (
     <Card title="New employee" icon="users" className="border-brand-200">
-      {error && <p className="mb-3 rounded-lg bg-late-soft px-3 py-2 text-[12px] font-semibold text-late">{error}</p>}
+      {error && <p className="mb-3 rounded-lg bg-late-soft px-3 py-2 text-xs font-semibold text-late">{error}</p>}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Field label="Name">
           <TextInput value={name} onChange={setName} placeholder="Full name" autoFocus />
@@ -318,8 +318,8 @@ function TeamTable({
 
   return (
     <Card title="Team" subtitle="Clock someone out before deactivating them." icon="users" className="overflow-hidden">
-      <table className="w-full text-left text-[12px]">
-        <thead className="border-b border-rule text-[10px] uppercase tracking-[0.07em] text-ink-faint">
+      <table className="w-full text-left text-xs">
+        <thead className="border-b border-rule text-caption uppercase tracking-[0.07em] text-ink-faint">
           <tr>
             <th className="px-2 py-2 font-bold">Employee</th>
             <th className="px-2 py-2 font-bold">Role</th>
@@ -336,11 +336,11 @@ function TeamTable({
                 <div className="flex items-center gap-2">
                   <Avatar name={member.name} initials={member.initials} color={member.color} size={28} />
                   <div className="min-w-0">
-                    <p className="truncate text-[13px] font-bold text-ink">
+                    <p className="truncate text-sm font-bold text-ink">
                       {member.name}
-                      {member.id === currentUserId && <span className="ml-1 text-[10px] text-brand-600">(you)</span>}
+                      {member.id === currentUserId && <span className="ml-1 text-caption text-brand-600">(you)</span>}
                     </p>
-                    <p className="truncate text-[10px] text-ink-faint">
+                    <p className="truncate text-caption text-ink-faint">
                       {member.phone || member.hireDate || "—"}
                       {demoMode && member.pin ? ` · PIN ${member.pin}` : ""}
                     </p>
@@ -361,7 +361,7 @@ function TeamTable({
                   <button
                     type="button"
                     onClick={() => setEditingId(editingId === member.id ? null : member.id)}
-                    className="btn btn-ghost !px-2 !py-1 !text-[11px]"
+                    className="btn btn-ghost !px-2 !py-1 !text-xs"
                   >
                     <Icon name="edit" className="size-3.5" /> Edit
                   </button>
@@ -370,7 +370,7 @@ function TeamTable({
                       type="button"
                       disabled={busyId === member.id}
                       onClick={() => void deactivate(member)}
-                      className="btn btn-ghost !px-2 !py-1 !text-[11px] text-late"
+                      className="btn btn-ghost !px-2 !py-1 !text-xs text-late"
                     >
                       {busyId === member.id ? <Spinner className="size-3.5" /> : <Icon name="close" className="size-3.5" />}
                       Deactivate
@@ -422,7 +422,7 @@ function EditEmployee({
 
   return (
     <div className="mt-3 rounded-xl border border-rule bg-paper-sunken p-3">
-      <p className="text-[12px] font-bold text-ink">Edit {member.name}</p>
+      <p className="text-xs font-bold text-ink">Edit {member.name}</p>
       <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <Field label="Name">
           <TextInput value={name} onChange={setName} />
@@ -452,7 +452,7 @@ function EditEmployee({
         </Field>
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-        <label className="flex items-center gap-2 text-[12px] font-semibold text-ink-soft">
+        <label className="flex items-center gap-2 text-xs font-semibold text-ink-soft">
           <input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
           Active (can sign in)
         </label>
@@ -526,13 +526,13 @@ function RolesPanel({
               <button
                 type="button"
                 onClick={() => setSelectedId(role.id)}
-                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] font-semibold transition-colors ${
+                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
                   role.id === selected.id ? "bg-brand-500 text-white" : "text-ink-soft hover:bg-paper-sunken"
                 }`}
               >
                 <span className="min-w-0 flex-1 truncate">{role.title}</span>
-                <span className="tnum text-[10px] opacity-80">{role.headcount}</span>
-                <span className="tnum rounded bg-black/10 px-1 text-[10px]">{role.permissions.length}</span>
+                <span className="tnum text-caption opacity-80">{role.headcount}</span>
+                <span className="tnum rounded bg-black/10 px-1 text-caption">{role.permissions.length}</span>
               </button>
             </li>
           ))}
@@ -564,7 +564,7 @@ function RolesPanel({
         }
       >
         {locked && (
-          <p className="mb-3 rounded-lg border border-warn/25 bg-warn-soft px-3 py-2 text-[11px] font-semibold leading-relaxed text-warn">
+          <p className="mb-3 rounded-lg border border-warn/25 bg-warn-soft px-3 py-2 text-xs font-semibold leading-relaxed text-warn">
             The General Manager must keep user and settings administration. Removing either is blocked by the server to
             prevent locking the restaurant administrator out.
           </p>
@@ -572,7 +572,7 @@ function RolesPanel({
         <div className="grid gap-4 sm:grid-cols-2">
           {catalogue.map((group) => (
             <div key={group.label}>
-              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-ink-faint">{group.label}</p>
+              <p className="mb-1.5 text-caption font-bold uppercase tracking-[0.08em] text-ink-faint">{group.label}</p>
               <ul className="grid gap-1">
                 {group.permissions.map((permission) => (
                   <li key={permission.key}>
@@ -584,8 +584,8 @@ function RolesPanel({
                         onChange={() => toggle(permission.key)}
                       />
                       <span className="min-w-0">
-                        <span className="block text-[12px] font-semibold text-ink">{permission.label}</span>
-                        <span className="block font-mono text-[10px] text-ink-faint">{permission.key}</span>
+                        <span className="block text-xs font-semibold text-ink">{permission.label}</span>
+                        <span className="block font-mono text-caption text-ink-faint">{permission.key}</span>
                       </span>
                     </label>
                   </li>
@@ -640,9 +640,9 @@ function CreateRole({
       <div className="mt-2 max-h-40 overflow-y-auto">
         {catalogue.map((group) => (
           <div key={group.label} className="mb-1.5">
-            <p className="text-[9px] font-bold uppercase tracking-wide text-ink-faint">{group.label}</p>
+            <p className="text-caption font-bold uppercase tracking-wide text-ink-faint">{group.label}</p>
             {group.permissions.map((permission) => (
-              <label key={permission.key} className="flex items-center gap-1.5 text-[11px] text-ink-soft">
+              <label key={permission.key} className="flex items-center gap-1.5 text-xs text-ink-soft">
                 <input
                   type="checkbox"
                   checked={permissions.has(permission.key)}
@@ -679,8 +679,8 @@ function ActivityPanel({ entries }: { entries: AuditEntry[] }) {
   }
   return (
     <Card title="Recent administrative activity" icon="report" className="overflow-hidden">
-      <table className="w-full text-left text-[12px]">
-        <thead className="border-b border-rule text-[10px] uppercase tracking-[0.07em] text-ink-faint">
+      <table className="w-full text-left text-xs">
+        <thead className="border-b border-rule text-caption uppercase tracking-[0.07em] text-ink-faint">
           <tr>
             <th className="px-2 py-2 font-bold">When</th>
             <th className="px-2 py-2 font-bold">Actor</th>
@@ -693,7 +693,7 @@ function ActivityPanel({ entries }: { entries: AuditEntry[] }) {
             <tr key={entry.id}>
               <td className="whitespace-nowrap px-2 py-2 tnum text-ink-faint">{entry.createdAt.slice(0, 16)}</td>
               <td className="px-2 py-2 text-ink-soft">{entry.actorName}</td>
-              <td className="px-2 py-2 font-mono text-[11px] font-bold text-ink">{entry.action}</td>
+              <td className="px-2 py-2 font-mono text-xs font-bold text-ink">{entry.action}</td>
               <td className="px-2 py-2 text-ink-faint">{entry.detail || "—"}</td>
             </tr>
           ))}

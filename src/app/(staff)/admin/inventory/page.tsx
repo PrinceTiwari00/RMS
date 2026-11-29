@@ -1,21 +1,11 @@
 "use client";
+import { PageLoadError } from "@/components/PageLoadError";
 
-/**
- * Screen 12 — Inventory Dashboard.
- *
- * The point of this screen is not "what do we have" but "what will run out
- * before the delivery arrives". So every row carries days of cover and a
- * reorder point that was actually derived from that item's own usage and lead
- * time, and the health badge follows from those rather than from a hand-set
- * threshold.
- *
- * Stock is only ever changed through the ledger — a manual adjustment, a waste
- * entry, a received purchase order or a sale deducting through the BOM. Nothing
- * here edits a quantity directly, which is what keeps theoretical and counted
- * stock comparable later.
- */
-import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+/** Shared sellable-piece inventory, receiving, menu links and ledger. */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StockSalesEditor } from "@/components/StockSalesEditor";
+import { WasteAndCount } from "@/components/WasteAndCount";
+import { StockAdjustmentForm, StockAdjustmentPanel } from "@/components/StockAdjustmentPanel";
 import { api, errorMessage, qs } from "@/lib/api";
 import { usePoll, useStore } from "@/lib/store";
 import { Button, Card, Chip, Empty, Field, Icon, Meter, Modal, TextInput, Toggle, toast } from "@/components/ui";
@@ -54,7 +44,7 @@ interface LedgerEntry {
 interface ItemDetail {
   item: InventoryItem;
   ledger: LedgerEntry[];
-  usedIn: { menuItemId: string; itemName: string; quantityRequired: number; unit: string }[];
+  usedIn: { menuItemId: string; itemName: string; quantityRequired: number; unit: string; price?: number; saleUnit?: string }[];
 }
 
 const HEALTH_META: Record<InventoryItem["health"], { label: string; tone: "ok" | "warn" | "late" | "info" }> = {
@@ -72,13 +62,6 @@ const HEALTH_FILTERS = [
   { id: "ok", label: "Healthy" },
 ];
 
-const ADJUST_REASONS = [
-  { id: "restock", label: "Restock received", sign: 1 },
-  { id: "correction", label: "Count correction", sign: 0 },
-  { id: "transfer", label: "Transfer between stores", sign: 0 },
-  { id: "spillage", label: "Spillage / damage", sign: -1 },
-];
-
 export default function InventoryPage() {
   const { allowed } = useStore();
   const canEdit = allowed("admin.inventory");
@@ -87,10 +70,13 @@ export default function InventoryPage() {
   const [category, setCategory] = useState("all");
   const [search, setSearch] = useState("");
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [editing, setEditing] = useState<InventoryItem | "new" | null>(null);
+  const [editing, setEditing] = useState<InventoryItem | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [wasting, setWasting] = useState(false);
+  const [adjustingStock, setAdjustingStock] = useState(false);
 
   const query = qs({ health, category, search });
-  const { data, reload } = usePoll<InventoryResponse>(`inventory?${query}`, { interval: 20000 });
+  const { data, error, reload } = usePoll<InventoryResponse>(`inventory${query}`, { interval: 20000 });
 
   const items = data?.items ?? [];
   const metrics = data?.metrics;
@@ -99,6 +85,8 @@ export default function InventoryPage() {
   const needsOrder = useMemo(() => items.filter((item) => item.orderPacks > 0), [items]);
 
   const openDetail = useCallback((id: string) => setDetailId(id), []);
+
+  if (error) return <PageLoadError error={error} onRetry={reload} />;
 
   if (!data) {
     return (
@@ -113,59 +101,58 @@ export default function InventoryPage() {
       <div className="flex flex-wrap items-center gap-3">
         <div>
           <h1 className="text-[19px] font-extrabold text-ink">Inventory</h1>
-          <p className="text-[12px] text-ink-faint">
-            Reorder points are derived from each item's own usage and supplier lead time, not set by hand.
+          <p className="text-xs text-ink-faint">
+            Manage sellable items, available pieces and stock movements.
           </p>
         </div>
         <div className="ml-auto flex flex-wrap gap-2">
-          {allowed("admin.purchasing") && (
-            <Link href="/admin/vendors" className="btn btn-soft">
-              <Icon name="vendor" className="size-4" />
-              Purchase orders
-              {metrics?.needsOrder ? <span className="tnum ml-1 rounded-full bg-warn px-1.5 text-[10px] text-white">{metrics.needsOrder}</span> : null}
-            </Link>
-          )}
+          {canEdit && <Button variant="soft" onClick={() => setAdjustingStock(value => !value)}>Manual Stock Adjustment</Button>}
+          {allowed("admin.waste") && <Button variant="soft" onClick={() => setWasting(value => !value)}>Waste &amp; Count</Button>}
+
           {canEdit && (
-            <Button variant="primary" onClick={() => setEditing("new")}>
+            <Button variant="primary" onClick={() => setAdding(true)}>
               <Icon name="plus" className="size-4" />
-              New item
+              Add Item
             </Button>
           )}
         </div>
       </div>
 
       {/* ---------------------------------------------------------------- metrics */}
+      {wasting && <WasteAndCount onChanged={() => void reload()} />}
+      {adjustingStock && <StockAdjustmentPanel onChanged={() => void reload()} />}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Stock value</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Stock value</p>
           <p className="tnum mt-1 text-2xl font-black text-ink">{formatMoneyShort(metrics?.totalValue ?? 0)}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">
+          <p className="mt-0.5 text-xs text-ink-faint">
             {metrics?.items ?? 0} items across {metrics?.categories ?? 0} categories
           </p>
         </Card>
         <Card accent="var(--color-late)">
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Out of stock</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Out of stock</p>
           <p className="tnum mt-1 text-2xl font-black text-late">{metrics?.outOfStock ?? 0}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">Dishes using these are 86'd automatically</p>
+          <p className="mt-0.5 text-xs text-ink-faint">Linked selling options are unavailable when stock runs out</p>
         </Card>
         <Card accent="var(--color-warn)">
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">Low or watch</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">Low or watch</p>
           <p className="tnum mt-1 text-2xl font-black text-warn">{metrics?.lowStock ?? 0}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">At or below their reorder point</p>
+          <p className="mt-0.5 text-xs text-ink-faint">At or below their reorder point</p>
         </Card>
         <Card accent="var(--color-brand-500)">
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">To order</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">To order</p>
           <p className="tnum mt-1 text-2xl font-black text-brand-600">{metrics?.needsOrder ?? 0}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">Suggested pack quantities ready</p>
+          <p className="mt-0.5 text-xs text-ink-faint">Suggested pack quantities ready</p>
         </Card>
         <Card>
-          <p className="text-[11px] font-bold uppercase tracking-[0.07em] text-ink-faint">This view</p>
+          <p className="text-xs font-bold uppercase tracking-[0.07em] text-ink-faint">This view</p>
           <p className="tnum mt-1 text-2xl font-black text-ink">{formatMoneyShort(totalValue)}</p>
-          <p className="mt-0.5 text-[11px] text-ink-faint">{items.length} items after filtering</p>
+          <p className="mt-0.5 text-xs text-ink-faint">{items.length} items after filtering</p>
         </Card>
       </div>
 
       {/* ---------------------------------------------------------------- filters */}
+      <p className="rounded-xl border border-rule bg-paper-raised p-3 text-sm text-ink-soft">Inventory tracks items sold by count. Receive packets or loose pieces, then link menu entries for piece and packet sales. Draft tickets reserve stock; confirmed orders deduct stock once. Cooking ingredients are excluded.</p>
       <Card pad={false}>
         <div className="flex flex-wrap items-center gap-2 border-b border-rule px-3 py-2.5">
           <div className="relative">
@@ -173,9 +160,9 @@ export default function InventoryPage() {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search items, SKUs, vendors…"
+              placeholder="Search items or SKUs…"
               aria-label="Search inventory"
-              className="w-64 rounded-lg border border-rule bg-paper-raised py-1.5 pl-8 pr-2.5 text-[13px] text-ink placeholder:text-ink-faint focus:border-brand-400 focus:outline-none"
+              className="w-64 rounded-lg border border-rule bg-paper-raised py-1.5 pl-8 pr-2.5 text-sm text-ink placeholder:text-ink-faint focus:border-brand-400 focus:outline-none"
             />
           </div>
 
@@ -185,7 +172,7 @@ export default function InventoryPage() {
                 key={entry.id}
                 type="button"
                 onClick={() => setHealth(entry.id)}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                className={`rounded-full px-2.5 py-1 text-xs font-bold transition-colors ${
                   health === entry.id ? "bg-ink text-white" : "bg-paper-sunken text-ink-soft hover:bg-rule"
                 }`}
               >
@@ -195,7 +182,7 @@ export default function InventoryPage() {
           </div>
 
           <select
-            className="field !w-auto !py-1.5 text-[12px]"
+            className="field !w-auto !py-1.5 text-xs"
             value={category}
             onChange={(event) => setCategory(event.target.value)}
             aria-label="Filter by category"
@@ -208,7 +195,7 @@ export default function InventoryPage() {
             ))}
           </select>
 
-          <span className="tnum ml-auto text-[12px] font-semibold text-ink-faint">{items.length} items</span>
+          <span className="tnum ml-auto text-xs font-semibold text-ink-faint">{items.length} items</span>
         </div>
 
         {items.length === 0 ? (
@@ -220,7 +207,7 @@ export default function InventoryPage() {
                 <tr>
                   <th>Item</th>
                   <th>Category</th>
-                  <th className="text-right">On hand</th>
+                  <th className="text-right">Pieces / packets</th>
                   <th className="text-right">Par / reorder</th>
                   <th className="w-32">Cover</th>
                   <th className="text-right">Unit cost</th>
@@ -234,28 +221,30 @@ export default function InventoryPage() {
                   <tr key={item.id} className="cursor-pointer" onClick={() => openDetail(item.id)}>
                     <td>
                       <span className="block font-semibold text-ink">{item.name}</span>
-                      <span className="block text-[11px] text-ink-faint">
-                        {item.sku || "no SKU"} · {item.vendorName || "no vendor"}
+                      <span className="block text-xs text-ink-faint">
+                        {item.sku || "no SKU"}
                         {item.storageLocation ? ` · ${item.storageLocation}` : ""}
                       </span>
                     </td>
-                    <td className="text-[12px] text-ink-soft">{item.category}</td>
+                    <td className="text-xs text-ink-soft">{item.category}</td>
                     <td className="tnum text-right font-bold text-ink">
                       {formatQuantity(item.currentStock, 2)}
-                      <span className="ml-1 text-[11px] font-normal text-ink-faint">{item.unit}</span>
+                      <span className="ml-1 text-xs font-normal text-ink-faint">pieces</span>
+                      <span className="block text-xs font-normal text-ink-faint">{item.fullPackets} packets + {item.loosePieces} loose</span>
+                      <span className="block text-xs font-normal text-ink-faint">{item.reservedPieces} reserved · {item.availablePieces} available</span>
                     </td>
-                    <td className="tnum text-right text-[12px] text-ink-faint">
+                    <td className="tnum text-right text-xs text-ink-faint">
                       {formatQuantity(item.parLevel, 1)} / {formatQuantity(item.reorderPoint, 1)}
                     </td>
                     <td>
                       <span className="flex items-center gap-1.5">
                         <Meter
-                          value={Math.min(item.daysOfCover, 14)}
+                          value={item.daysOfCover === null ? 0 : Math.min(item.daysOfCover, 14)}
                           max={14}
-                          tone={item.daysOfCover < 1 ? "var(--color-late)" : item.daysOfCover < 3 ? "var(--color-warn)" : "var(--color-ok)"}
+                          tone={item.daysOfCover === null ? "var(--color-ink-faint)" : item.daysOfCover < 1 ? "var(--color-late)" : item.daysOfCover < 3 ? "var(--color-warn)" : "var(--color-ok)"}
                         />
-                        <span className="tnum w-10 shrink-0 text-right text-[11px] font-bold text-ink-soft">
-                          {item.daysOfCover >= 99 ? "∞" : `${item.daysOfCover.toFixed(1)}d`}
+                        <span className="tnum w-10 shrink-0 text-right text-xs font-bold text-ink-soft">
+                          {item.daysOfCover === null ? "—" : item.daysOfCover >= 99 ? "∞" : `${item.daysOfCover.toFixed(1)}d`}
                         </span>
                       </span>
                     </td>
@@ -273,7 +262,7 @@ export default function InventoryPage() {
                     <td>
                       <Chip tone={HEALTH_META[item.health].tone}>
                         {HEALTH_META[item.health].label}
-                        {item.recipesUsedIn > 0 && ` · ${item.recipesUsedIn} recipes`}
+
                       </Chip>
                     </td>
                   </tr>
@@ -286,24 +275,16 @@ export default function InventoryPage() {
 
       {needsOrder.length > 0 && (
         <Card
-          title="Suggested order"
-          icon="vendor"
-          subtitle="Quantities rounded up to whole packs, covering lead time plus safety stock."
+          title="Suggested restock"
+          icon="inventory"
+          subtitle="Stock reminders based on the existing usage and replenishment settings."
           accent="var(--color-warn)"
-          action={
-            allowed("admin.purchasing") ? (
-              <Link href="/admin/vendors" className="btn btn-primary">
-                <Icon name="plus" className="size-4" />
-                Raise a purchase order
-              </Link>
-            ) : undefined
-          }
         >
           <div className="flex flex-wrap gap-1.5">
             {needsOrder.slice(0, 24).map((item) => (
               <span
                 key={item.id}
-                className="flex items-center gap-1.5 rounded-lg border border-rule bg-paper px-2.5 py-1 text-[12px]"
+                className="flex items-center gap-1.5 rounded-lg border border-rule bg-paper px-2.5 py-1 text-xs"
               >
                 <span className="font-semibold text-ink">{item.name}</span>
                 <span className="tnum text-ink-faint">
@@ -330,9 +311,21 @@ export default function InventoryPage() {
         }}
       />
 
+      {adding && (
+        <AddItemModal
+          onClose={() => setAdding(false)}
+          onSaved={async () => {
+            setAdding(false);
+            setSearch("");
+            setHealth("all");
+            setCategory("all");
+            await reload();
+          }}
+        />
+      )}
       {editing && (
         <ItemEditor
-          item={editing === "new" ? null : editing}
+          item={editing}
           categories={data.categories}
           onClose={() => setEditing(null)}
           onSaved={async () => {
@@ -363,9 +356,9 @@ function ItemDetailModal({
 }) {
   const [detail, setDetail] = useState<ItemDetail | null>(null);
   const [adjusting, setAdjusting] = useState(false);
-  const [delta, setDelta] = useState("");
-  const [reason, setReason] = useState("restock");
-  const [busy, setBusy] = useState(false);
+
+
+
 
   // Fetch on open — the ledger is long and only worth loading when asked for.
   useEffect(() => {
@@ -395,7 +388,7 @@ function ItemDetailModal({
       open
       onClose={onClose}
       title={item?.name ?? "Loading item…"}
-      subtitle={item ? `${item.category} · ${item.sku || "no SKU"} · ${item.vendorName || "no vendor"}` : undefined}
+      subtitle={item ? `${item.category} · ${item.sku || "no SKU"}` : undefined}
       width="max-w-3xl"
       footer={
         item && canEdit ? (
@@ -406,69 +399,21 @@ function ItemDetailModal({
             </Button>
             <Button variant="primary" onClick={() => setAdjusting((current) => !current)}>
               <Icon name="inventory" className="size-4" />
-              {adjusting ? "Cancel adjustment" : "Adjust stock"}
+              {adjusting ? "Cancel adjustment" : "Manual Stock Adjustment"}
             </Button>
           </>
         ) : undefined
       }
     >
-      {adjusting && item && (
-        <div className="mb-3 rounded-xl border border-brand-300 bg-brand-50 px-3 py-2.5">
-          <p className="label">Record a stock movement</p>
-          <p className="mb-2 text-[11px] text-ink-faint">
-            Movements go to the ledger with your name against them. On hand is {formatQuantity(item.currentStock, 2)} {item.unit}.
-          </p>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Field label="Reason">
-              <select className="field" value={reason} onChange={(event) => setReason(event.target.value)}>
-                {ADJUST_REASONS.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.label}
-                  </option>
-                ))}
-                {reasons
-                  .filter((entry) => !ADJUST_REASONS.some((known) => known.id === entry))
-                  .map((entry) => (
-                    <option key={entry} value={entry}>
-                      {entry}
-                    </option>
-                  ))}
-              </select>
-            </Field>
-            <Field label={`Quantity (${item.unit})`} hint="Negative removes stock, positive adds it.">
-              <TextInput value={delta} onChange={setDelta} type="number" step="0.01" className="tnum" placeholder="e.g. -2.5" />
-            </Field>
-          </div>
-          <div className="mt-2 flex items-center gap-2">
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={busy || !delta.trim() || Number(delta) === 0}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await api.post(`inventory/items/${item.id}/adjust`, { delta: Number(delta), reason });
-                  toast(`Stock adjusted by ${formatQuantity(Number(delta), 2)} ${item.unit}`, "ok");
-                  setDelta("");
-                  setAdjusting(false);
-                  onChanged();
-                  const fresh = await api.get<ItemDetail>(`inventory/items/${item.id}`);
-                  setDetail(fresh);
-                } catch (error) {
-                  toast(errorMessage(error), "late");
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              Post movement
-            </Button>
-            {Number(delta) !== 0 && (
-              <span className="tnum text-[12px] text-ink-soft">
-                → {formatQuantity(item.currentStock + Number(delta), 2)} {item.unit}
-              </span>
-            )}
-          </div>
+      {adjusting && item && canEdit && (
+        <div className="mb-4 rounded-xl border border-rule p-4">
+          <StockAdjustmentForm key={item.id} items={[item]} initialItemId={item.id} onStale={() => {
+            void api.get<ItemDetail>(`inventory/items/${item.id}`).then(setDetail).catch(error => toast(errorMessage(error), "late"));
+          }} onSaved={result => {
+            setDetail(previous => previous ? { ...previous, item: result.item } : previous);
+            setAdjusting(false); onChanged();
+            void api.get<ItemDetail>(`inventory/items/${item.id}`).then(setDetail).catch(error => toast(errorMessage(error), "late"));
+          }} />
         </div>
       )}
 
@@ -476,10 +421,12 @@ function ItemDetailModal({
         <Empty title="Loading…" icon="inventory" />
       ) : (
         <div className="scroll-y flex max-h-[62vh] flex-col gap-3">
+          <p className="rounded-lg bg-paper-sunken p-3 text-sm"><b>{item!.currentStock} pieces</b> = {item!.fullPackets} full packets + {item!.loosePieces} loose pieces. Each packet holds {item!.packSize}. {item!.reservedPieces} pieces reserved on open tickets; {item!.availablePieces} available to sell. Packet counts show the equivalent quantity, not sealed packaging.</p>
+          {canEdit && <StockSalesEditor item={item!} links={detail.usedIn} onChanged={async () => { setDetail(await api.get<ItemDetail>(`inventory/items/${itemId}`)); onChanged(); }} />}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Mini label="On hand" value={`${formatQuantity(item!.currentStock, 2)} ${item!.unit}`} />
             <Mini label="Stock value" value={formatMoney(item!.stockValue)} />
-            <Mini label="Days of cover" value={item!.daysOfCover >= 99 ? "∞" : `${item!.daysOfCover.toFixed(1)} days`} />
+            <Mini label="Days of cover" value={item!.daysOfCover === null ? "—" : item!.daysOfCover >= 99 ? "∞" : `${item!.daysOfCover.toFixed(1)} days`} />
             <Mini label="Reorder point" value={`${formatQuantity(item!.reorderPoint, 2)} ${item!.unit}`} />
             <Mini label="Safety stock" value={`${formatQuantity(item!.safetyStock, 2)} ${item!.unit}`} />
             <Mini label="Par level" value={`${formatQuantity(item!.parLevel, 2)} ${item!.unit}`} />
@@ -488,13 +435,13 @@ function ItemDetailModal({
           </div>
 
           <div>
-            <p className="label">Used in {detail.usedIn.length} recipe{detail.usedIn.length === 1 ? "" : "s"}</p>
+            <p className="label">Linked to {detail.usedIn.length} menu selling option{detail.usedIn.length === 1 ? "" : "s"}</p>
             {detail.usedIn.length === 0 ? (
-              <p className="text-[12px] text-ink-faint">Nothing on the menu consumes this item directly.</p>
+              <p className="text-xs text-ink-faint">Link a menu selling option above to deduct this stock when a ticket is settled.</p>
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {detail.usedIn.map((recipe) => (
-                  <span key={recipe.menuItemId} className="rounded-full border border-rule bg-paper px-2.5 py-1 text-[12px]">
+                  <span key={recipe.menuItemId} className="rounded-full border border-rule bg-paper px-2.5 py-1 text-xs">
                     <span className="font-semibold text-ink">{recipe.itemName}</span>
                     <span className="tnum ml-1.5 text-ink-faint">
                       {formatQuantity(recipe.quantityRequired, 3)} {recipe.unit}
@@ -508,7 +455,7 @@ function ItemDetailModal({
           <div>
             <p className="label">Recent ledger</p>
             {detail.ledger.length === 0 ? (
-              <p className="text-[12px] text-ink-faint">No movements recorded.</p>
+              <p className="text-xs text-ink-faint">No movements recorded.</p>
             ) : (
               <div className="scroll-y max-h-56 overflow-auto rounded-lg border border-rule">
                 <table className="grid-table">
@@ -523,10 +470,10 @@ function ItemDetailModal({
                   <tbody>
                     {detail.ledger.map((entry) => (
                       <tr key={entry.id}>
-                        <td className="tnum whitespace-nowrap text-[11px] text-ink-faint">
+                        <td className="tnum whitespace-nowrap text-xs text-ink-faint">
                           {formatDay(entry.createdAt)} {entry.createdAt.slice(11, 16)}
                         </td>
-                        <td className="text-[12px]">{entry.reason}</td>
+                        <td className="text-xs">{entry.reason}</td>
                         <td
                           className="tnum text-right font-bold"
                           style={{ color: entry.delta < 0 ? "var(--color-late)" : "var(--color-ok)" }}
@@ -534,7 +481,7 @@ function ItemDetailModal({
                           {entry.delta > 0 ? "+" : ""}
                           {formatQuantity(entry.delta, 2)} {entry.unit}
                         </td>
-                        <td className="truncate text-[11px] text-ink-faint">{entry.actor || "system"}</td>
+                        <td className="truncate text-xs text-ink-faint">{entry.actor || "system"}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -551,20 +498,75 @@ function ItemDetailModal({
 function Mini({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-rule bg-paper px-2.5 py-1.5">
-      <p className="text-[10px] font-bold uppercase tracking-wide text-ink-faint">{label}</p>
-      <p className="tnum truncate text-[13px] font-bold text-ink">{value}</p>
+      <p className="text-caption font-bold uppercase tracking-wide text-ink-faint">{label}</p>
+      <p className="tnum truncate text-sm font-bold text-ink">{value}</p>
     </div>
   );
 }
 
-/** Create or edit an item. Reorder point and safety stock are derived, not typed. */
+function AddItemModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => Promise<void> }) {
+  const [name, setName] = useState("");
+  const [sku, setSku] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<{ name?: string; sku?: string; save?: string }>({});
+  const submitting = useRef(false);
+  const close = () => { if (!submitting.current) onClose(); };
+
+  async function save() {
+    if (submitting.current) return;
+    const validation = {
+      name: name.trim() ? undefined : "Item Name is required",
+      sku: sku.trim() ? undefined : "SKU / Item Code is required",
+    };
+    setErrors(validation);
+    if (validation.name || validation.sku) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const item = await api.post<InventoryItem>("inventory/items", { name: name.trim(), sku: sku.trim() });
+      toast(`${item.name} added`, "ok");
+      await onSaved();
+    } catch (error) {
+      setErrors({ save: errorMessage(error) });
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={close} title="Add Item" width="max-w-sm">
+      <form noValidate onSubmit={(event) => { event.preventDefault(); void save(); }} className="space-y-4">
+        <Field label="Item Name">
+          <input className="field" name="name" value={name} required autoFocus disabled={busy}
+            aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "add-item-name-error" : undefined}
+            onChange={(event) => { setName(event.target.value); setErrors((current) => ({ ...current, name: undefined, save: undefined })); }} />
+          {errors.name && <span id="add-item-name-error" className="mt-1 block text-xs text-late">{errors.name}</span>}
+        </Field>
+        <Field label="SKU / Item Code">
+          <input className="field" name="sku" value={sku} required disabled={busy} autoCapitalize="characters" spellCheck={false}
+            aria-invalid={Boolean(errors.sku)} aria-describedby={errors.sku ? "add-item-sku-error" : undefined}
+            onChange={(event) => { setSku(event.target.value); setErrors((current) => ({ ...current, sku: undefined, save: undefined })); }} />
+          {errors.sku && <span id="add-item-sku-error" className="mt-1 block text-xs text-late">{errors.sku}</span>}
+        </Field>
+        {errors.save && <p role="alert" className="text-sm text-late">{errors.save}</p>}
+        <div className="flex justify-end gap-2 border-t border-rule pt-4">
+          <Button variant="ghost" onClick={close} disabled={busy}>Cancel</Button>
+          <Button variant="primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Edit an existing item. Reorder point and safety stock are derived, not typed. */
 function ItemEditor({
   item,
   categories,
   onClose,
   onSaved,
 }: {
-  item: InventoryItem | null;
+  item: InventoryItem;
   categories: string[];
   onClose: () => void;
   onSaved: () => void;
@@ -573,7 +575,7 @@ function ItemEditor({
     sku: item?.sku ?? "",
     name: item?.name ?? "",
     category: item?.category ?? categories[0] ?? "",
-    unit: item?.unit ?? "kg",
+    unit: item?.unit ?? "piece",
     currentStock: String(item?.currentStock ?? 0),
     unitCost: item ? (item.unitCost / 100).toFixed(2) : "0",
     storageLocation: item?.storageLocation ?? "",
@@ -584,26 +586,9 @@ function ItemEditor({
     parLevel: String(item?.parLevel ?? 0),
     packSize: String(item?.packSize ?? 1),
     lowStockThreshold: String(item?.lowStockThreshold ?? 0),
-    vendorId: item?.vendorId ?? "",
     isActive: item?.isActive ?? true,
   });
-  const [vendors, setVendors] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    void api
-      .get<{ vendors: { id: string; name: string }[] }>("vendors")
-      .then((response) => {
-        if (live) setVendors(response.vendors);
-      })
-      .catch(() => {
-        /* vendor is optional */
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
 
   const patch = (key: keyof typeof form, value: string | boolean) => setForm((current) => ({ ...current, [key]: value }));
 
@@ -612,7 +597,7 @@ function ItemEditor({
       open
       onClose={onClose}
       title={item ? `Edit ${item.name}` : "New inventory item"}
-      subtitle="Usage and lead time drive the reorder point — set those accurately and the ordering suggestions follow."
+      subtitle="Track sellable bottles, cans and packaged goods in whole pieces. Cooking ingredients are excluded."
       width="max-w-2xl"
       footer={
         <>
@@ -628,15 +613,14 @@ function ItemEditor({
                 ...form,
                 name: form.name.trim(),
                 unitCost: Math.round(Number(form.unitCost) * 100),
-                currentStock: Number(form.currentStock) || 0,
+                currentStock: Number(form.currentStock),
                 avgDailyUsage: Number(form.avgDailyUsage) || 0,
                 maxDailyUsage: Number(form.maxDailyUsage) || 0,
                 leadTimeDays: Number(form.leadTimeDays) || 0,
                 maxLeadTimeDays: Number(form.maxLeadTimeDays) || 0,
                 parLevel: Number(form.parLevel) || 0,
-                packSize: Number(form.packSize) || 1,
+                packSize: Number(form.packSize),
                 lowStockThreshold: Number(form.lowStockThreshold) || 0,
-                vendorId: form.vendorId || null,
               };
               try {
                 if (item) await api.patch(`inventory/items/${item.id}`, payload);
@@ -657,7 +641,7 @@ function ItemEditor({
       <div className="scroll-y flex max-h-[62vh] flex-col gap-3">
         <div className="grid gap-2 sm:grid-cols-2">
           <Field label="Name">
-            <TextInput value={form.name} onChange={(value) => patch("name", value)} placeholder="e.g. Basmati rice" autoFocus />
+            <TextInput value={form.name} onChange={(value) => patch("name", value)} placeholder="e.g. Mineral water 1L bottle" autoFocus />
           </Field>
           <Field label="SKU">
             <TextInput value={form.sku} onChange={(value) => patch("sku", value)} placeholder="Auto-generated if blank" />
@@ -668,7 +652,7 @@ function ItemEditor({
               list="inventory-categories"
               value={form.category}
               onChange={(event) => patch("category", event.target.value)}
-              placeholder="Produce, Dairy, Dry store…"
+              placeholder="Bottled drinks, Snacks, Packaged goods…"
             />
             <datalist id="inventory-categories">
               {categories.map((entry) => (
@@ -684,7 +668,7 @@ function ItemEditor({
               onChange={(event) => patch("unit", event.target.value)}
             />
             <datalist id="inventory-units">
-              {["kg", "g", "ltr", "ml", "pcs", "bundle", "bottle", "tin"].map((entry) => (
+              {["piece", "bottle", "can", "packet", "box"].map((entry) => (
                 <option key={entry} value={entry} />
               ))}
             </datalist>
@@ -692,26 +676,17 @@ function ItemEditor({
           <Field label="Storage location">
             <TextInput value={form.storageLocation} onChange={(value) => patch("storageLocation", value)} placeholder="Cold room shelf 2" />
           </Field>
-          <Field label="Supplier">
-            <select className="field" value={form.vendorId} onChange={(event) => patch("vendorId", event.target.value)}>
-              <option value="">No supplier</option>
-              {vendors.map((vendor) => (
-                <option key={vendor.id} value={vendor.id}>
-                  {vendor.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+
         </div>
 
         <div className="grid gap-2 sm:grid-cols-3">
-          <Field label="On hand">
-            <TextInput value={form.currentStock} onChange={(value) => patch("currentStock", value)} type="number" step="0.01" className="tnum" />
+          <Field label={item ? "On hand (use Receive / Adjust to change)" : "Opening stock (pieces)"}>
+            <TextInput disabled={!!item} value={form.currentStock} onChange={(value) => patch("currentStock", value)} type="number" min="0" step="1" className="tnum" />
           </Field>
-          <Field label="Unit cost (Rs)">
+          <Field label="Purchase cost per piece (Rs)">
             <TextInput value={form.unitCost} onChange={(value) => patch("unitCost", value)} type="number" step="0.01" className="tnum" />
           </Field>
-          <Field label="Pack size">
+          <Field label="Pieces per packet" hint="A packet and a piece use the same stock.">
             <TextInput value={form.packSize} onChange={(value) => patch("packSize", value)} type="number" step="1" min="1" className="tnum" />
           </Field>
         </div>
@@ -723,7 +698,7 @@ function ItemEditor({
           <Field label="Max daily usage" hint="Worst-case day, for safety stock.">
             <TextInput value={form.maxDailyUsage} onChange={(value) => patch("maxDailyUsage", value)} type="number" step="0.01" className="tnum" />
           </Field>
-          <Field label="Par level">
+          <Field label="Par level (pieces)">
             <TextInput value={form.parLevel} onChange={(value) => patch("parLevel", value)} type="number" step="0.01" className="tnum" />
           </Field>
         </div>
@@ -735,14 +710,14 @@ function ItemEditor({
           <Field label="Max lead time (days)">
             <TextInput value={form.maxLeadTimeDays} onChange={(value) => patch("maxLeadTimeDays", value)} type="number" step="1" className="tnum" />
           </Field>
-          <Field label="Low-stock threshold" hint="Optional override.">
+          <Field label="Low-stock threshold (pieces)" hint="Optional override.">
             <TextInput value={form.lowStockThreshold} onChange={(value) => patch("lowStockThreshold", value)} type="number" step="0.01" className="tnum" />
           </Field>
         </div>
 
         <Toggle checked={form.isActive} onChange={(value) => patch("isActive", value)} label="Active — included in ordering and costing" />
 
-        <p className="rounded-lg bg-paper-sunken px-3 py-2 text-[11px] leading-snug text-ink-faint">
+        <p className="rounded-lg bg-paper-sunken px-3 py-2 text-xs leading-snug text-ink-faint">
           Par level must sit above the reorder point. Safety stock is derived from max daily usage across the maximum
           lead time, so an item that spikes at festival needs its max usage set honestly.
         </p>

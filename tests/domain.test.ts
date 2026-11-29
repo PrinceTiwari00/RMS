@@ -27,7 +27,6 @@ import {
   isLowStock,
   orderQtyPacks,
   packsToUnits,
-  portionCost,
   reorderPoint,
   safetyStock,
   stockHealth,
@@ -49,7 +48,6 @@ import {
 } from "@/domain/labor";
 import { POPULARITY_FACTOR, productMix, quadrantFor } from "@/domain/pmix";
 import { allocate, buildSplit, cashSuggestions, summarizeTenders } from "@/domain/checkout";
-import { buildEdi850 } from "@/domain/edi";
 import {
   businessDateNow,
   clockFromMinutes,
@@ -237,7 +235,7 @@ describe("kitchen display routing", () => {
 });
 
 // ------------------------------------------------------------------- inventory
-describe("inventory and BOM maths", () => {
+describe("inventory maths", () => {
   const item = {
     current_stock: 20,
     avg_daily_usage: 10,
@@ -277,10 +275,7 @@ describe("inventory and BOM maths", () => {
     expect(effectiveThreshold({ ...item, low_stock_threshold: 80 })).toBe(80);
   });
 
-  it("costs a portion and derives margins", () => {
-    expect(portionCost([{ quantity_required: 0.15, unit_cost: 92000 }, { quantity_required: 1, unit_cost: 3500 }])).toBe(
-      Math.round(0.15 * 92000 + 3500),
-    );
+  it("derives margins from stored selling costs", () => {
     expect(grossMarginPercent({ price: 45000, cost: 15000 })).toBe(66.67);
     expect(foodCostPercent({ price: 45000, cost: 15000 })).toBe(33.33);
     expect(grossMarginPercent({ price: 0, cost: 100 })).toBe(0);
@@ -445,36 +440,6 @@ describe("checkout splits and tenders", () => {
   });
 });
 
-// ------------------------------------------------------------------------- EDI
-describe("EDI 850", () => {
-  it("builds a well-formed X12 envelope", () => {
-    const doc = buildEdi850({
-      poNumber: "PO-1042",
-      sender: "TERAIKITCHEN",
-      receiver: "NEPALCOLD",
-      items: [
-        { qty: 2, price: 4650000, sku: "MEAT-CHB-01" },
-        { qty: 1, price: 7100000, sku: "MEAT-MUT-03" },
-      ],
-      now: new Date(2026, 10, 4, 16, 55),
-    });
-    expect(doc).toContain("ISA*00*");
-    expect(doc).toContain("GS*PO*TERAIKITCHEN*NEPALCOLD*20261104*1655*1*X*004010~");
-    expect(doc).toContain("ST*850*PO-1042~");
-    expect(doc).toContain("BEG*00*NE*PO-1042**20261104~");
-    expect(doc).toContain("PO1*001*2*CA*46500.00*PE**VN*MEAT-CHB-01~");
-    expect(doc).toContain("PO1*002*1*CA*71000.00*PE**VN*MEAT-MUT-03~");
-    expect(doc).toContain("CTT*2~");
-    expect(doc).toContain("IEA*1*000000001~");
-    // Segment/element counts must agree with the document body.
-    const st = doc.split("\n").indexOf(doc.split("\n").find((line) => line.startsWith("ST*"))!);
-    const se = doc.split("\n").find((line) => line.startsWith("SE*"))!;
-    const body = doc.split("\n").slice(st + 1, -3).filter(Boolean);
-    // SE-1 counts every segment in the transaction set, ST and SE included.
-    expect(Number(se.split("*")[1])).toBe(body.length + 2);
-  });
-});
-
 // ------------------------------------------------------------------------ time
 describe("restaurant time", () => {
   it("reports Kathmandu wall clock regardless of host timezone", () => {
@@ -531,7 +496,7 @@ describe("role based access control", () => {
     expect(permissionsFor("manager")).toContain("admin.users");
     expect(permissionsFor("manager")).toContain("reports.zreport");
     const cook = permissionsFor("cook");
-    expect(cook).toEqual(expect.arrayContaining(["kds.view", "kds.ready", "kds.prep"]));
+    expect(cook).toEqual(expect.arrayContaining(["kds.view", "kds.ready"]));
     expect(cook).not.toContain("admin.users");
     expect(cook).not.toContain("pos.checkout");
   });

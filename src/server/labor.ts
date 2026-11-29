@@ -9,7 +9,9 @@
 import { all, get, run, tx, uuid } from "@/db/client";
 import { badRequest, notFound, forbidden } from "@/server/router";
 import { can } from "@/domain/permissions";
+import { attendanceDate, minutesBetween, validLocalStamp } from "@/domain/attendance";
 import { audit } from "@/server/audit";
+import { emitEvent } from "@/server/events";
 import {
   grossPay,
   laborCostPercent,
@@ -25,28 +27,35 @@ import type { AvailabilityWindow, SessionUser, Shift, SwapRequest, TimeEntry } f
 
 // ------------------------------------------------------------------- time clock
 /** Open a time entry (clock-in). Called by PIN sign-in and the time clock screen. */
-export function openTimeEntry(employeeId: string, hourlyRate: number, at?: string): string {
+export function openTimeEntry(employeeId: string, hourlyRate: number, at?: string, source = "pin", actor?: SessionUser | null): string {
+  return tx(() => {
   const employee = get<{ id: string; name: string }>("SELECT id, name FROM employees WHERE id = ? AND is_active = 1", employeeId);
   if (!employee) throw notFound("Employee not found");
   const existing = get<{ id: string }>("SELECT id FROM time_entries WHERE employee_id = ? AND clock_out IS NULL", employeeId);
   if (existing) throw badRequest(`${employee.name} is already clocked in`);
   const id = uuid();
   const stamp = at ?? nowStamp();
+  if (!validLocalStamp(stamp) || !Number.isFinite(hourlyRate) || hourlyRate < 0) throw badRequest("Enter a valid punch time and hourly rate");
   run(
-    `INSERT INTO time_entries (id, employee_id, clock_in, break_minutes, regular_hours, overtime_hours, hourly_rate, business_date)
-     VALUES (?, ?, ?, 0, 0, 0, ?, ?)`,
+    `INSERT INTO time_entries (id, employee_id, clock_in, break_minutes, regular_hours, overtime_hours, hourly_rate, business_date,source)
+     VALUES (?, ?, ?, 0, 0, 0, ?, ?, ?)`,
     id,
     employeeId,
     stamp,
     Math.round(hourlyRate),
-    stamp.slice(0, 10),
+    attendanceDate(stamp),
+    source,
   );
-  audit({ id: employeeId, name: employee.name }, "labor.clockin", "time_entry", id, stamp);
+  run("INSERT INTO attendance_punches (id,employee_id,source,kind,punched_at,event_key,received_at) VALUES (?,?,?,?,?,?,?)", uuid(), employeeId, source, "in", stamp, `entry:${id}:in`, nowStamp());
+  audit(actor ?? { id: employeeId, name: employee.name }, "labor.clockin", "time_entry", id, stamp);
+  emitEvent("attendance.updated");
   return id;
+  });
 }
 
 /** Close a time entry (clock-out) and compute regular/overtime hours. */
 export function closeTimeEntry(entryId: string, actor: SessionUser | null, at?: string): TimeEntry {
+  return tx(() => {
   const row = get<{
     id: string;
     employee_id: string;
@@ -54,21 +63,30 @@ export function closeTimeEntry(entryId: string, actor: SessionUser | null, at?: 
     clock_out: string | null;
     break_minutes: number;
     hourly_rate: number;
+    break_started_at: string | null;
+    source: string;
   }>("SELECT * FROM time_entries WHERE id = ?", entryId);
   if (!row) throw notFound("Time entry not found");
   if (row.clock_out) throw badRequest("That shift is already clocked out");
   const stamp = at ?? nowStamp();
-  const hours = shiftHours(row.clock_in, stamp, row.break_minutes);
+  if (!validLocalStamp(stamp) || stamp < row.clock_in) throw badRequest("Clock-out must be a valid time at or after clock-in");
+  const breakMinutes = row.break_minutes + (row.break_started_at ? minutesBetween(row.break_started_at, stamp) : 0);
+  if (breakMinutes > minutesBetween(row.clock_in, stamp)) throw badRequest("Break time cannot exceed the shift duration");
+  const hours = shiftHours(row.clock_in, stamp, breakMinutes);
   const { regular, overtime } = splitHours(hours);
   run(
-    "UPDATE time_entries SET clock_out = ?, regular_hours = ?, overtime_hours = ? WHERE id = ?",
+    "UPDATE time_entries SET clock_out = ?, regular_hours = ?, overtime_hours = ?,break_minutes=?,break_started_at=NULL,source=CASE WHEN source='device' THEN 'mixed' ELSE source END WHERE id = ? AND clock_out IS NULL",
     stamp,
     regular,
     overtime,
+    breakMinutes,
     entryId,
   );
+  run("INSERT INTO attendance_punches (id,employee_id,source,kind,punched_at,event_key,received_at) VALUES (?,?,?,?,?,?,?)", uuid(), row.employee_id, actor?.id === row.employee_id ? "pin" : "manager", "out", stamp, `entry:${entryId}:out`, nowStamp());
   audit(actor, "labor.clockout", "time_entry", entryId, `${regular}h regular, ${overtime}h overtime`);
+  emitEvent("attendance.updated");
   return getTimeEntry(entryId)!;
+  });
 }
 
 export function clockInByEmployee(employeeId: string, actor: SessionUser | null): TimeEntry {
@@ -76,7 +94,7 @@ export function clockInByEmployee(employeeId: string, actor: SessionUser | null)
     throw forbidden("Only time-clock managers may punch for another employee");
   }
   const rate = Number(get<{ hourly_rate: number }>("SELECT COALESCE(r.hourly_rate, 0) AS hourly_rate FROM employees e LEFT JOIN roles r ON r.id = e.role_id WHERE e.id = ?", employeeId)?.hourly_rate ?? 0);
-  const id = openTimeEntry(employeeId, rate);
+  const id = openTimeEntry(employeeId, rate, undefined, actor.id === employeeId ? "pin" : "manager", actor);
   void actor;
   return getTimeEntry(id)!;
 }
@@ -109,6 +127,8 @@ interface TimeRow {
   edited_by: string | null;
   ot_approved: number;
   editor_name: string | null;
+  source: string;
+  break_started_at: string | null;
 }
 
 const TIME_SELECT = `
@@ -120,7 +140,7 @@ const TIME_SELECT = `
 
 function mapTime(row: TimeRow): TimeEntry {
   const open = !row.clock_out;
-  const liveHours = open ? shiftHours(row.clock_in, nowStamp(), row.break_minutes) : row.regular_hours + row.overtime_hours;
+  const liveHours = open ? shiftHours(row.clock_in, nowStamp(), row.break_minutes + (row.break_started_at ? minutesBetween(row.break_started_at, nowStamp()) : 0)) : row.regular_hours + row.overtime_hours;
   const regular = open ? splitHours(liveHours).regular : row.regular_hours;
   const overtime = open ? splitHours(liveHours).overtime : row.overtime_hours;
   const gross = grossPay(regular, overtime, row.hourly_rate);
@@ -146,6 +166,8 @@ function mapTime(row: TimeRow): TimeEntry {
     burdened: totalLaborCost(gross),
     open,
     liveHours: Math.round(liveHours * 100) / 100,
+    source: row.source,
+    breakStartedAt: row.break_started_at,
   };
 }
 
@@ -190,7 +212,7 @@ export function editTimeEntry(
   reason: string,
   actor: SessionUser | null,
 ): TimeEntry {
-  const row = get<{ id: string; clock_in: string; clock_out: string | null; break_minutes: number; ot_approved: number }>(
+  const row = get<{ id: string; employee_id: string; clock_in: string; clock_out: string | null; break_minutes: number; ot_approved: number; break_started_at: string | null }>(
     "SELECT * FROM time_entries WHERE id = ?",
     entryId,
   );
@@ -201,13 +223,17 @@ export function editTimeEntry(
   const clockIn = patch.clockIn ?? row.clock_in;
   const clockOut = patch.clockOut !== undefined ? patch.clockOut : row.clock_out;
   const breakMinutes = patch.breakMinutes !== undefined ? Math.max(0, Math.round(Number(patch.breakMinutes))) : row.break_minutes;
+  if (!validLocalStamp(clockIn) || (clockOut && !validLocalStamp(clockOut))) throw badRequest("Enter valid restaurant-local timestamps");
+  if (row.break_started_at) throw badRequest("End the active break before correcting this entry");
+  if (!Number.isFinite(breakMinutes) || breakMinutes < 0 || breakMinutes > minutesBetween(clockIn, clockOut ?? nowStamp())) throw badRequest("Break time cannot exceed the shift duration");
   if (clockOut && clockOut <= clockIn) throw badRequest("Clock-out must be after clock-in");
+  if (get("SELECT id FROM time_entries WHERE employee_id=? AND id!=? AND (clock_out IS NULL OR clock_out>?) AND (? IS NULL OR clock_in<?)", row.employee_id, entryId, clockIn, clockOut, clockOut)) throw badRequest("This correction would overlap another attendance entry");
 
   const hours = clockOut ? shiftHours(clockIn, clockOut, breakMinutes) : 0;
   const { regular, overtime } = splitHours(hours);
   run(
     `UPDATE time_entries SET clock_in = ?, clock_out = ?, break_minutes = ?, regular_hours = ?, overtime_hours = ?,
-       edited = 1, edit_reason = ?, edited_by = ?, ot_approved = ?
+       edited = 1, edit_reason = ?, edited_by = ?, ot_approved = ?,business_date=?
       WHERE id = ?`,
     clockIn,
     clockOut,
@@ -217,6 +243,7 @@ export function editTimeEntry(
     trimmed.slice(0, 280),
     actor?.id ?? null,
     patch.otApproved === undefined ? row.ot_approved : patch.otApproved ? 1 : 0,
+    attendanceDate(clockIn),
     entryId,
   );
   audit(actor, "labor.override", "time_entry", entryId, `${trimmed} — in ${formatClock(clockIn)}, out ${clockOut ? formatClock(clockOut) : "open"}`);
@@ -242,10 +269,12 @@ export function approveOvertime(entryId: string, actor: SessionUser | null): Tim
 }
 
 export function logBreak(entryId: string, minutes: number, actor: SessionUser | null): TimeEntry {
-  const row = get<{ id: string; break_minutes: number; clock_out: string | null }>("SELECT * FROM time_entries WHERE id = ?", entryId);
+  const row = get<{ id: string; break_minutes: number; clock_out: string | null; clock_in: string; break_started_at: string | null }>("SELECT * FROM time_entries WHERE id = ?", entryId);
   if (!row) throw notFound("Time entry not found");
   if (row.clock_out) throw badRequest("That shift is already closed");
   const total = Math.max(0, Math.round(Number(minutes)));
+  if (row.break_started_at) throw badRequest("End the active break before adjusting break minutes");
+  if (!Number.isFinite(total) || total > minutesBetween(row.clock_in, nowStamp())) throw badRequest("Break time cannot exceed the shift duration");
   run("UPDATE time_entries SET break_minutes = ? WHERE id = ?", total, entryId);
   audit(actor, "labor.break", "time_entry", entryId, `${total} minute break recorded`);
   return getTimeEntry(entryId)!;
@@ -431,15 +460,16 @@ export function createShift(input: ShiftInput, actor: SessionUser | null): Shift
   const date = input.date ?? today();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw badRequest("Shift date must be YYYY-MM-DD");
   const starts = atClock(date, input.starts ?? "11:00");
-  const ends = atClock(date, input.ends ?? "19:00");
+  const endClock = input.ends ?? "19:00";
+  const ends = atClock(endClock <= (input.starts ?? "11:00") ? shiftDate(date, 1) : date, endClock);
+  if (!validLocalStamp(starts) || !validLocalStamp(ends)) throw badRequest("Enter a valid shift date and start/end time");
   if (ends <= starts) throw badRequest("Shift end must be after its start");
 
   const clash = get<{ id: string; starts_at: string; ends_at: string }>(
     `SELECT id, starts_at, ends_at FROM shifts
-      WHERE employee_id = ? AND status != 'cancelled' AND date(starts_at) = ?
+      WHERE employee_id = ? AND status != 'cancelled'
         AND NOT (ends_at <= ? OR starts_at >= ?)`,
     employee.id,
-    date,
     starts,
     ends,
   );
@@ -474,8 +504,11 @@ export function updateShift(id: string, patch: ShiftInput & { status?: string },
   );
   if (!row) throw notFound("Shift not found");
   const starts = patch.date || patch.starts ? atClock(patch.date ?? row.starts_at.slice(0, 10), patch.starts ?? row.starts_at.slice(11, 16)) : row.starts_at;
-  const ends = patch.date || patch.ends ? atClock(patch.date ?? row.ends_at.slice(0, 10), patch.ends ?? row.ends_at.slice(11, 16)) : row.ends_at;
+  const endClock = patch.ends ?? row.ends_at.slice(11, 16);
+  const ends = patch.date || patch.ends || patch.starts ? atClock(endClock <= starts.slice(11, 16) ? shiftDate(starts.slice(0, 10), 1) : starts.slice(0, 10), endClock) : row.ends_at;
+  if (!validLocalStamp(starts) || !validLocalStamp(ends)) throw badRequest("Enter a valid shift date and start/end time");
   if (ends <= starts) throw badRequest("Shift end must be after its start");
+  if (get("SELECT id FROM shifts WHERE employee_id=? AND id!=? AND status!='cancelled' AND NOT (ends_at<=? OR starts_at>=?)", row.employee_id, id, starts, ends)) throw badRequest("This shift overlaps another scheduled shift");
   run(
     `UPDATE shifts SET starts_at = ?, ends_at = ?, break_minutes = ?, note = ?, station = ?, status = ? WHERE id = ?`,
     starts,
@@ -494,9 +527,7 @@ export function updateShift(id: string, patch: ShiftInput & { status?: string },
 export function moveShift(id: string, date: string, starts: string, actor: SessionUser | null): Shift {
   const row = get<{ id: string; starts_at: string; ends_at: string; break_minutes: number }>("SELECT * FROM shifts WHERE id = ?", id);
   if (!row) throw notFound("Shift not found");
-  const durationMinutes =
-    (Number(row.ends_at.slice(11, 13)) * 60 + Number(row.ends_at.slice(14, 16))) -
-    (Number(row.starts_at.slice(11, 13)) * 60 + Number(row.starts_at.slice(14, 16)));
+  const durationMinutes = minutesBetween(row.starts_at, row.ends_at);
   const startMinutes = Number(starts.slice(0, 2)) * 60 + Number(starts.slice(3, 5));
   const endMinutes = startMinutes + Math.max(30, durationMinutes);
   const ends =
@@ -555,7 +586,7 @@ export function copyPreviousWeek(weekStart: string, actor: SessionUser | null): 
         uuid(),
         row.employee_id,
         atClock(targetDate, row.starts_at.slice(11, 16)),
-        atClock(targetDate, row.ends_at.slice(11, 16)),
+        atClock(row.ends_at.slice(0, 10) > row.starts_at.slice(0, 10) ? shiftDate(targetDate, 1) : targetDate, row.ends_at.slice(11, 16)),
         row.break_minutes,
         row.station,
         nowStamp(),

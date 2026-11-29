@@ -13,18 +13,18 @@ import { useEffect } from "react";
 import { useStore } from "@/lib/store";
 import { Avatar, Icon, Spinner, type IconName } from "@/components/ui";
 import { formatMoneyShort } from "@/domain/money";
+import { NotificationCenter } from "@/components/NotificationCenter";
 
 interface RailItem {
   href: string;
   icon: IconName;
   label: string;
-  permission: string;
+  permission: string | null;
 }
 
 const RAIL: RailItem[] = [
-  { href: "/expo", icon: "expo", label: "Expo", permission: "kds.bump" },
-  { href: "/kds/grill", icon: "kitchen", label: "Kitchen", permission: "kds.view" },
-  { href: "/prep", icon: "prep", label: "Prep", permission: "kds.prep" },
+  { href: "/attendance", icon: "clock", label: "My clock", permission: null },
+  { href: "/kitchen", icon: "kitchen", label: "Kitchen", permission: "kds.view" },
   { href: "/cfd", icon: "display", label: "Display", permission: "guest.cfd" },
   { href: "/pos", icon: "pos", label: "POS", permission: "pos.open" },
   { href: "/floor", icon: "floor", label: "Floor", permission: "host.seat" },
@@ -49,12 +49,12 @@ export default function TheatreLayout({ children }: { children: React.ReactNode 
   }
   if (!state.user.id) return null;
 
-  const items = RAIL.filter((item) => allowed(item.permission as never));
+  const items = RAIL.filter((item) => !item.permission || allowed(item.permission as never));
 
   return (
     <div className="stage flex min-h-screen">
       {/* Slim icon rail — tap targets stay large enough for gloved hands. */}
-      <nav className="flex w-[64px] shrink-0 flex-col items-center gap-1 border-r border-stage-rule bg-stage-raised py-3">
+      <nav className="flex w-20 shrink-0 flex-col items-center gap-2 border-r border-stage-rule bg-stage-raised py-4">
         <Link
           href="/pos"
           title="Back to the POS"
@@ -63,7 +63,7 @@ export default function TheatreLayout({ children }: { children: React.ReactNode 
           TK
         </Link>
         {items.map((item) => {
-          const active = pathname === item.href || (item.href.startsWith("/kds/") && pathname.startsWith("/kds/"));
+          const active = pathname === item.href;
           return (
             <Link
               key={item.href}
@@ -71,22 +71,23 @@ export default function TheatreLayout({ children }: { children: React.ReactNode 
               title={item.label}
               aria-label={item.label}
               aria-current={active ? "page" : undefined}
-              className="flex size-12 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors"
+              className="flex size-16 flex-col items-center justify-center gap-1 rounded-2xl transition-colors"
               style={{
                 background: active ? "var(--color-stage-card)" : "transparent",
                 color: active ? "var(--color-stage-ink)" : "var(--color-stage-soft)",
               }}
             >
               <Icon name={item.icon} className="size-5" />
-              <span className="text-[9px] font-bold uppercase tracking-wide">{item.label}</span>
+              <span className="text-caption font-semibold">{item.label}</span>
             </Link>
           );
         })}
 
         <div className="mt-auto flex flex-col items-center gap-2">
+          {pathname !== "/cfd" && <NotificationCenter compact />}
           <div className="tnum text-center">
-            <p className="text-[11px] font-extrabold text-stage-ink">{formatMoneyShort(state.metrics.netSalesToday)}</p>
-            <p className="text-[9px] text-stage-soft">today</p>
+            <p className="text-xs font-extrabold text-stage-ink">{formatMoneyShort(state.metrics.netSalesToday)}</p>
+            <p className="text-caption text-stage-soft">today</p>
           </div>
           <button
             type="button"

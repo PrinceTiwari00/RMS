@@ -20,13 +20,14 @@ import {
   reopenBusinessDay,
 } from "@/server/reports";
 import { arr, num, q, qInt, str } from "@/server/coerce";
-import { businessDateNow, shiftDate, today } from "@/domain/time";
+import { businessDateNow, nowStamp, shiftDate, today } from "@/domain/time";
 import { getSettings } from "@/server/settings";
 import { buildMetrics } from "@/server/state";
 import { floorStats, getTables } from "@/server/floor";
 import { getActiveOrders } from "@/server/orders";
 import { metrics as kdsMetrics } from "@/server/kitchen";
 import { getActiveServiceRequests, getRecentReviews } from "@/server/engagement";
+import { readReconcileDraft } from "@/domain/reconciliation";
 
 /** Resolve a preset id or an explicit from/to pair. */
 function resolveRange(query: URLSearchParams): { from: string; to: string; preset: string } {
@@ -49,6 +50,9 @@ route("GET", "overview", null, () => {
     serviceRequests: getActiveServiceRequests(),
     kds: kdsMetrics(),
     reviews: getRecentReviews(8),
+    businessDay: getBusinessDay(businessDateNow()),
+    businessDate: businessDateNow(),
+    now: nowStamp(),
   };
 });
 
@@ -84,7 +88,7 @@ route("GET", "reports/zreport", "reports.zreport", ({ query }) => {
   };
 });
 
-/** Live preview of the report before it is frozen — no writes. */
+/** Legacy report projection; the combined screen uses the read-only reconciliation endpoint. */
 route("GET", "reports/zreport/preview", "reports.zreport", ({ query }) => ({
   report: buildZReport(q(query, "date", businessDateNow())),
 }));
@@ -92,14 +96,10 @@ route("GET", "reports/zreport/preview", "reports.zreport", ({ query }) => ({
 route("POST", "reports/zreport/close", "reports.zreport", ({ body, user }) => {
   const date = str(body, "date", businessDateNow());
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw badRequest("Date must be YYYY-MM-DD");
-  const counts = arr(body, "counts").map((entry) => {
-    const row = entry as Record<string, unknown>;
-    return { denomination: String(row.denomination ?? ""), counted: Number(row.counted ?? 0) };
-  });
-  return { report: closeBusinessDay(date, { counts, notes: str(body, "notes") }, user) };
+  return { report: closeBusinessDay(date, body, user), serverTime: Date.now() };
 });
 
-/** Reopen a closed day — clears the frozen payload so it can be signed off again. */
+/** Compatibility endpoint: destructive reopen is refused with correction instructions. */
 route("POST", "reports/zreport/reopen", "reports.zreport", ({ body, user }) => {
   const date = str(body, "date", businessDateNow());
   reopenBusinessDay(date, user);
@@ -115,14 +115,8 @@ route("POST", "reports/day/open", "reports.zreport", ({ body, user }) => {
 
 /** Reconciliation helper: counted drawer value from a denomination sheet. */
 route("POST", "reports/drawer/count", "reports.zreport", ({ body }) => {
-  const counted = arr(body, "counts").reduce<number>((total, entry) => {
-    const row = entry as Record<string, unknown>;
-    const denomination = DENOMINATIONS.find((candidate) => candidate.label === String(row.denomination ?? ""));
-    if (!denomination) throw badRequest(`Unknown denomination "${String(row.denomination ?? "")}"`);
-    const notes = Math.max(0, Math.round(Number(row.counted ?? 0)));
-    if (!Number.isFinite(notes)) throw badRequest("Note count must be a number");
-    return total + notes * denomination.value;
-  }, 0);
+  let counted: number;
+  try { counted = readReconcileDraft(body).physicalCash; } catch (error) { throw badRequest((error as Error).message); }
   const expected = num(body, "expected", 0);
   return { counted, expected, variance: counted - expected, denominations: DENOMINATIONS };
 });

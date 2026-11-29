@@ -10,16 +10,16 @@ import { sum } from "./money";
 
 const rupeeFormatter = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
 
-export type TenderMethod = "cash" | "card" | "gift_card" | "wallet" | "esewa" | "khalti" | "comp";
+export type TenderMethod = "cash" | "bank" | "card" | "gift_card" | "wallet" | "esewa" | "khalti" | "comp";
+export type PaymentCategory = "cash" | "bank";
+export function paymentCategory(method: string): PaymentCategory | null {
+  if (method === "cash") return "cash";
+  return ["bank", "card", "wallet", "esewa", "khalti", "qr", "online", "bank_transfer"].includes(method) ? "bank" : null;
+}
 
 export const TENDER_METHODS: { id: TenderMethod; label: string; icon: string }[] = [
   { id: "cash", label: "Cash", icon: "💵" },
-  { id: "card", label: "Card", icon: "💳" },
-  { id: "esewa", label: "eSewa", icon: "📱" },
-  { id: "khalti", label: "Khalti", icon: "📱" },
-  { id: "wallet", label: "QR / Wallet", icon: "🔳" },
-  { id: "gift_card", label: "Gift card", icon: "🎁" },
-  { id: "comp", label: "Comp", icon: "🚫" },
+  { id: "bank", label: "Bank / Online", icon: "🏦" },
 ];
 
 export interface Tender {

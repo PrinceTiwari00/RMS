@@ -6,10 +6,12 @@
  * discounts are `pos.discount` and taking money is `pos.checkout`.
  */
 import { route, created, badRequest } from "@/server/router";
+import { orderRequest } from "@/server/order-requests";
 import {
   applyDiscount,
   approveOrder,
-  createOrder,
+  cancelOrder,
+  createStaffOrder,
   fireEntrees,
   getActiveOrders,
   getClosedOrders,
@@ -21,7 +23,7 @@ import {
   transferOrder,
   updateLine,
   updateOrderMeta,
-  addLine,
+  addLines,
 } from "@/server/orders";
 import { closeCheck, forwardStoredPayments, offlineExposure, paymentQr, previewSplit, tipPayoutByServer } from "@/server/checkout";
 import { arr, bool, has, int, nullableStr, num, optStr, paisa, q, qBool, required, str } from "@/server/coerce";
@@ -55,10 +57,10 @@ route("GET", "orders/:id", null, ({ params }) => {
 // ---------------------------------------------------------------------- create
 route("POST", "orders", "pos.open", ({ body, user }) =>
   created(
-    createOrder(
+    createStaffOrder(
       {
         tableId: nullableStr(body, "tableId"),
-        guests: int(body, "guests", 2),
+        guests: num(body, "guests", 2),
         channel: optStr(body, "channel"),
         serverId: nullableStr(body, "serverId") ?? user.id,
         guestName: optStr(body, "guestName"),
@@ -78,31 +80,22 @@ route("POST", "orders/:id/lines", "pos.open", ({ params, body, user }) => {
       ? [body]
       : [];
   if (!lines.length) throw badRequest("Send either { menuItemId } or { lines: [...] }");
-  let order = getOrder(params.id);
-  if (!order) throw badRequest("Ticket not found");
-  for (const line of lines) {
-    order = addLine(
-      params.id,
-      {
+  return orderRequest(`order-lines:${params.id}`, optStr(body,"requestId"), lines, () => addLines(params.id, lines.map((line) => ({
         menuItemId: String(line.menuItemId ?? ""),
         quantity: line.quantity === undefined ? 1 : Number(line.quantity),
         modifiers: Array.isArray(line.modifiers) ? (line.modifiers as string[]).map(String) : [],
         note: line.note === undefined ? "" : String(line.note),
         seat: line.seat === undefined ? 0 : Number(line.seat),
-      },
-      user,
-    );
-  }
-  return order;
+      })), user));
 });
 
-route("PATCH", "orders/:id/lines/:lineId", "pos.open", ({ params, body }) =>
+route("PATCH", "orders/:id/lines/:lineId", "pos.open", ({ params, body, user }) =>
   updateLine(params.id, params.lineId, {
-    quantity: has(body, "quantity") ? int(body, "quantity") : undefined,
+    quantity: has(body, "quantity") ? num(body, "quantity") : undefined,
     note: optStr(body, "note"),
     seat: has(body, "seat") ? int(body, "seat") : undefined,
     modifiers: Array.isArray(body.modifiers) ? (body.modifiers as unknown[]).map(String) : undefined,
-  }),
+  }, user),
 );
 
 /** Removing a line that has already been sent is a void, and is audited. */
@@ -116,6 +109,10 @@ route("POST", "orders/:id/send", "pos.send", ({ params, user }) => sendToKitchen
 route("POST", "orders/:id/approve", "pos.send", ({ params, user }) => approveOrder(params.id, user));
 
 route("POST", "orders/:id/fire", "pos.fire", ({ params, user }) => fireEntrees(params.id, user));
+
+route("POST", "orders/:id/cancel", "pos.open", ({ params, body, user }) =>
+  cancelOrder(params.id, required(body, "reason", "A cancellation reason"), user, optStr(body, "managerPin")),
+);
 
 route("PATCH", "orders/:id", "pos.open", ({ params, body }) =>
   updateOrderMeta(params.id, {
@@ -167,12 +164,13 @@ route("POST", "orders/:id/close", "pos.checkout", ({ params, body, user }) =>
   closeCheck(
     params.id,
     {
+      requestId: optStr(body, "requestId"),
       tenders: arr(body, "tenders").map((entry) => {
         const tender = entry as Record<string, unknown>;
         return {
-          method: String(tender.method ?? "cash"),
-          amount: Math.round(Number(tender.amount ?? 0)),
-          tip: Math.round(Number(tender.tip ?? 0)),
+          method: String(tender.method ?? ""),
+          amount: Number(tender.amount ?? 0),
+          tip: Number(tender.tip ?? 0),
           label: tender.label === undefined ? "" : String(tender.label),
           authCode: tender.authCode === undefined ? undefined : String(tender.authCode),
           last4: tender.last4 === undefined ? undefined : String(tender.last4),
@@ -180,6 +178,7 @@ route("POST", "orders/:id/close", "pos.checkout", ({ params, body, user }) =>
       }),
       force: bool(body, "force", false),
       note: optStr(body, "note"),
+      managerPin: optStr(body, "managerPin"),
     },
     user,
   ),

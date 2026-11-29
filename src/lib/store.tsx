@@ -19,7 +19,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useRouter } from "next/navigation";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { can, type Permission } from "@/domain/permissions";
 import type { BootstrapState, SessionUser } from "@/types";
@@ -42,24 +41,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<BootstrapState | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const router = useRouter();
+  const bootstrapRequest = useRef(0);
 
   const refresh = useCallback(async () => {
+    const request = ++bootstrapRequest.current;
     try {
       const next = await api.get<BootstrapState>("bootstrap");
+      if (request !== bootstrapRequest.current) return;
       setState(next);
       setError(null);
     } catch (caught) {
+      if (request !== bootstrapRequest.current) return;
       setError(errorMessage(caught));
       if (caught instanceof ApiError && caught.status === 401) setState(null);
     } finally {
-      setLoading(false);
+      if (request === bootstrapRequest.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (!state?.user.id) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 30000);
+    const reconnect = () => void refresh();
+    const offline = () => setError("You are offline. Reconnect before making changes.");
+    window.addEventListener("online", reconnect);
+    window.addEventListener("offline", offline);
+    return () => { window.clearInterval(timer); window.removeEventListener("online", reconnect); window.removeEventListener("offline", offline); };
+  }, [state?.user.id, refresh]);
 
   const signIn = useCallback(
     async (pin: string, clockIn: boolean, restaurant?: string) => {
@@ -73,12 +85,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     try {
       await api.post("session/signout");
-    } finally {
+      bootstrapRequest.current += 1;
       setState(null);
-      router.push("/login");
-      router.refresh();
+      window.location.replace("/login");
+    } catch (caught) {
+      setError(`Could not sign out. ${errorMessage(caught)}`);
     }
-  }, [router]);
+  }, []);
 
   const allowed = useCallback(
     (permission: Permission) => can(state?.user.permissions ?? [], permission),
@@ -122,32 +135,42 @@ export interface PollOptions {
  */
 export function usePoll<T>(path: string | null, options: PollOptions = {}) {
   const { interval = 0, enabled = true, keepPrevious = true } = options;
-  const [data, setData] = useState<T | null>(keepPrevious ? null : null);
+  const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(true);
-  const inFlight = useRef(false);
+  const generation = useRef(0);
+  const inFlight = useRef<number | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
 
   const load = useCallback(async () => {
-    if (!path || !enabled || inFlight.current) return;
-    inFlight.current = true;
+    const current = generation.current;
+    if (!path || !enabled || inFlight.current === current) return;
+    inFlight.current = current;
+    setPending(true);
     try {
       const result = await api.get<T>(path);
+      if (current !== generation.current) return;
       setData(result);
       setError(null);
+      setLastUpdated(Date.now());
     } catch (caught) {
       // A 401 mid-session means the cookie expired; surface it rather than
       // silently polling a dead endpoint forever.
-      setError(errorMessage(caught));
+      if (current === generation.current) setError(errorMessage(caught));
     } finally {
-      inFlight.current = false;
-      setPending(false);
+      if (inFlight.current === current) inFlight.current = null;
+      if (current === generation.current) setPending(false);
     }
   }, [path, enabled]);
 
   useEffect(() => {
-    setPending(true);
+    generation.current += 1;
+    if (!keepPrevious) { setData(null); setLastUpdated(null); }
+    setError(null);
+    setPending(Boolean(path && enabled));
     void load();
-  }, [load]);
+    return () => { generation.current += 1; };
+  }, [load, keepPrevious, path, enabled]);
 
   useEffect(() => {
     if (!interval || !enabled || !path) return;
@@ -158,7 +181,7 @@ export function usePoll<T>(path: string | null, options: PollOptions = {}) {
     return () => window.clearInterval(timer);
   }, [interval, enabled, path, load]);
 
-  return { data, error, pending, reload: load };
+  return { data, error, pending, lastUpdated, reload: load };
 }
 
 /** A ticking clock, for live table and KDS timers. */
