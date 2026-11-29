@@ -261,7 +261,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
   const overNonCash = tenders.filter((tender) => tender.method !== "cash").reduce((sum, tender) => sum + tender.amount, 0) > due;
 
   return (
-    <div className="grid min-h-[calc(100vh-49px)] grid-cols-1 gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_440px]">
+    <div className="grid grid-cols-1 gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] xl:grid-cols-[minmax(0,1fr)_440px]">
       {/* ------------------------------------------------------------- check side */}
       <div className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
