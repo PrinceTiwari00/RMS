@@ -196,7 +196,7 @@ export default function SettingsPage() {
   const modeLabel = draft.operating_mode === "quick_service" ? "Quick service" : draft.operating_mode === "bar_nightclub" ? "Bar & nightclub" : "Full service";
 
   return (
-    <div className="flex flex-col gap-4 p-4 pb-6">
+    <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-4 p-4 pb-6 sm:p-6">
       <header className="flex flex-wrap items-center gap-3">
         <div className="flex size-11 items-center justify-center rounded-2xl bg-brand-500 text-white shadow-sm">
           <Icon name="settings" className="size-[22px]" />

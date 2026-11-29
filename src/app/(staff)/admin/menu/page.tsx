@@ -161,7 +161,7 @@ export default function MenuPage() {
   const mandatory = items.filter((item) => item.groups.some((group) => group.isRequired)).length;
 
   return (
-    <div className="flex flex-col gap-4 p-4">
+    <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-3">
         <div>
           <h1 className="text-[19px] font-extrabold text-ink">Menu</h1>

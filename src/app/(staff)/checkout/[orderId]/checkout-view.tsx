@@ -18,9 +18,10 @@ import { useRouter } from "next/navigation";
 import { api, errorMessage } from "@/lib/api";
 import { usePoll, useStore } from "@/lib/store";
 import { Button, Card, Chip, Empty, Icon, Modal, TextInput, toast } from "@/components/ui";
+import { PrintReceiptButton, ReceiptTicket, type ReceiptData } from "@/components/ReceiptTicket";
 import { formatMoney, toPaisa, toRupees } from "@/domain/money";
 import { summarizeTenders, TENDER_METHODS, type TenderMethod } from "@/domain/checkout";
-import type { OrderSnapshot, OrderLine } from "@/types";
+import type { OrderSnapshot, OrderLine, Settings } from "@/types";
 
 interface OrderResponse {
   order: OrderSnapshot;
@@ -67,6 +68,11 @@ interface DraftTender {
 }
 
 let draftSequence = 0;
+
+/** Human label for a tender method as it should read on a receipt. */
+function tenderMethodLabel(id: string): string {
+  return TENDER_METHODS.find((entry) => entry.id === id)?.label ?? id;
+}
 
 export function CheckoutView({ orderId }: { orderId: string }) {
   const { allowed, state } = useStore();
@@ -141,6 +147,60 @@ export function CheckoutView({ orderId }: { orderId: string }) {
     setDrafts((current) => current.filter((draft) => draft.key !== key));
   }, []);
 
+  /**
+   * The bill the guest can read before paying. Same layout as the receipt, so a
+   * server can hand over a printed bill and then a printed receipt that match.
+   */
+  const bill = useMemo<ReceiptData | null>(() => {
+    if (!order || !state) return null;
+    const items = order.activeItems.map((line) => ({
+      name: line.name,
+      qty: line.quantity,
+      detail: [...line.modifiers.map((modifier) => modifier.name), line.note ? `“${line.note}”` : ""]
+        .filter(Boolean)
+        .join(" · ") || undefined,
+      amount: formatMoney(line.lineTotal),
+    }));
+    const captured = order.tenders.filter((payment) => payment.status === "captured" && payment.paymentCategory);
+    const paid = captured.reduce((sum, payment) => sum + payment.amount, 0);
+
+    return {
+      restaurantName: state.restaurant.name || state.settings.restaurantName || "Restaurant",
+      tagline: state.restaurant.tagline,
+      legalName: state.settings.legalTaxEntity,
+      address: state.restaurant.address || state.settings.address,
+      phone: state.restaurant.phone || state.settings.phone,
+      website: state.settings.website,
+      panVat: state.restaurant.panVat || state.settings.panVat,
+      logoDataUrl: state.settings.logoDataUrl || null,
+      footer: state.settings.receiptFooter,
+      stamp: "Bill",
+      meta: [
+        { label: "Check", value: `#${order.checkNumber ?? "—"}` },
+        { label: "Table", value: order.tableLabel || "Takeaway" },
+        ...(order.guests > 0 ? [{ label: "Guests", value: String(order.guests) }] : []),
+        { label: "Opened", value: order.createdAt.slice(0, 16).replace("T", " ") },
+        ...(order.serverName ? [{ label: "Server", value: order.serverName }] : []),
+      ],
+      items,
+      totals: [
+        { label: "Subtotal", value: formatMoney(order.subtotal) },
+        ...(order.discount > 0 ? [{ label: "Discount", value: `− ${formatMoney(order.discount)}`, tone: "late" as const }] : []),
+        ...(order.vat !== 0 ? [{ label: "VAT", value: formatMoney(order.vat) }] : []),
+        ...(order.serviceCharge > 0 ? [{ label: "Service charge", value: formatMoney(order.serviceCharge) }] : []),
+        { label: "TOTAL", value: formatMoney(order.total), strong: true },
+        ...(order.tip > 0 ? [{ label: "Tip", value: formatMoney(order.tip) }] : []),
+        ...(paid > 0 ? [{ label: "Paid", value: formatMoney(paid), tone: "ok" as const }] : []),
+        ...(due > 0 ? [{ label: "Balance due", value: formatMoney(due), strong: true, tone: "late" as const }] : []),
+      ],
+      payments: captured.map((payment) => ({
+        label: payment.paymentCategory === "cash" ? "Cash" : "Bank / Online",
+        value: formatMoney(payment.amount + payment.tip),
+      })),
+      note: "This is a bill, not a receipt. Please settle at the counter.",
+    };
+  }, [order, state, due]);
+
   const loadQr = useCallback(async () => {
     try {
       setQr(await api.get<{ payload: string; dataUrl: string; due: number }>(`orders/${orderId}/payment-qr`));
@@ -173,7 +233,19 @@ export function CheckoutView({ orderId }: { orderId: string }) {
     [order, orderId, tenders, allowed],
   );
 
-  if (closed) return <Receipt result={closed} onDone={() => router.push("/pos")} onFloor={() => router.push("/floor")} />;
+  if (closed) {
+    return (
+      <Receipt
+        result={closed}
+        order={data?.order ?? null}
+        settings={state?.settings ?? null}
+        restaurant={state?.restaurant ?? null}
+        cashier={state?.user.name ?? ""}
+        onDone={() => router.push("/pos")}
+        onFloor={() => router.push("/floor")}
+      />
+    );
+  }
 
   if (!data || !order) {
     return (
@@ -189,7 +261,7 @@ export function CheckoutView({ orderId }: { orderId: string }) {
   const overNonCash = tenders.filter((tender) => tender.method !== "cash").reduce((sum, tender) => sum + tender.amount, 0) > due;
 
   return (
-    <div className="grid min-h-[calc(100vh-49px)] grid-cols-1 gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_440px]">
+    <div className="grid grid-cols-1 gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] xl:grid-cols-[minmax(0,1fr)_440px]">
       {/* ------------------------------------------------------------- check side */}
       <div className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -205,6 +277,12 @@ export function CheckoutView({ orderId }: { orderId: string }) {
             {order.status === "sent" ? (order.allReady ? "All ready" : "In the kitchen") : order.status}
           </Chip>
           {order.guests > 0 && <Chip tone="neutral">{order.guests} guests</Chip>}
+          {bill && order.status !== "closed" && (
+            <div className="ml-auto flex items-center gap-1.5">
+              <PrintReceiptButton data={bill} label="Print bill" size="sm" variant="ghost" />
+              <PrintReceiptButton data={bill} label="58 mm" size="sm" variant="ghost" paperWidth={58} />
+            </div>
+          )}
         </div>
 
         {needsForce && (
@@ -596,106 +674,203 @@ function TenderCard({
 }
 
 /** The closed-check confirmation: what was taken, the change, and the receipt. */
-function Receipt({ result, onDone, onFloor }: { result: CloseResult; onDone: () => void; onFloor: () => void }) {
-  return (
-    <div className="mx-auto flex min-h-[calc(100vh-49px)] w-full max-w-md flex-col gap-3 p-4">
-      <div className="card flex flex-col items-center gap-2 py-6 text-center">
-        <span className="flex size-14 items-center justify-center rounded-full bg-ok-soft text-ok">
-          <Icon name="check" className="size-7" />
-        </span>
-        <h1 className="text-xl font-extrabold text-ink">Check closed</h1>
-        <p className="text-sm text-ink-soft">
-          {result.tableLabel ? `Table ${result.tableLabel}` : "Ticket"} · Check #{result.checkNumber ?? "—"}
-        </p>
+function Receipt({
+  result,
+  order,
+  settings,
+  restaurant,
+  cashier,
+  onDone,
+  onFloor,
+}: {
+  result: CloseResult;
+  order: OrderSnapshot | null;
+  settings: Settings | null;
+  restaurant: { name: string; tagline: string; address: string; phone: string; panVat: string } | null;
+  cashier: string;
+  onDone: () => void;
+  onFloor: () => void;
+}) {
+  const printedAt = (result.closedAt || "").slice(0, 16).replace("T", " ");
 
+  /**
+   * The receipt is built as structured data rather than a flat list of strings,
+   * so the printed ticket can align quantities, modifiers and money in proper
+   * columns instead of a cramped two-column dump.
+   */
+  const receipt = useMemo<ReceiptData>(() => {
+    const items = (order?.activeItems ?? []).map((line) => {
+      const detail = [
+        ...line.modifiers.map((modifier) => (modifier.groupName ? `${modifier.groupName}: ${modifier.name}` : modifier.name)),
+        line.note ? `“${line.note}”` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return {
+        name: line.name,
+        qty: line.quantity,
+        detail: detail || undefined,
+        amount: formatMoney(line.lineTotal),
+      };
+    });
+
+    const totals: ReceiptData["totals"] = [
+      { label: "Subtotal", value: formatMoney(result.subtotal) },
+      ...(result.discount > 0 ? [{ label: "Discount", value: `− ${formatMoney(result.discount)}`, tone: "late" as const }] : []),
+      ...(result.vat !== 0 ? [{ label: settings?.vatRate ? `VAT ${settings.vatRate}%` : "VAT", value: formatMoney(result.vat) }] : []),
+      ...(result.serviceCharge > 0
+        ? [{ label: settings?.serviceChargeRate ? `Service charge ${settings.serviceChargeRate}%` : "Service charge", value: formatMoney(result.serviceCharge) }]
+        : []),
+      { label: "TOTAL", value: formatMoney(result.total), strong: true },
+      ...(result.tip > 0 ? [{ label: "Tip", value: formatMoney(result.tip), tone: "ok" as const }] : []),
+      ...(result.grandTotal !== result.total
+        ? [{ label: "Grand total", value: formatMoney(result.grandTotal), strong: true }]
+        : []),
+    ];
+
+    const payments: ReceiptData["payments"] = result.tenders.map((tender) => ({
+      label: `${tenderMethodLabel(tender.method)}${tender.label ? ` · ${tender.label}` : ""}`,
+      value: formatMoney(tender.amount),
+    }));
+
+    return {
+      restaurantName:
+        restaurant?.name || settings?.restaurantName || result.receipt.find((line) => line.emphasis)?.label || "Restaurant",
+      tagline: restaurant?.tagline,
+      legalName: settings?.legalTaxEntity,
+      address: restaurant?.address || settings?.address,
+      phone: restaurant?.phone || settings?.phone,
+      website: settings?.website,
+      panVat: restaurant?.panVat || settings?.panVat,
+      logoDataUrl: settings?.logoDataUrl || null,
+      footer: settings?.receiptFooter || "Thank you for dining with us!",
+      stamp: "PAID",
+      meta: [
+        { label: "Check", value: `#${result.checkNumber ?? "—"}` },
+        { label: "Table", value: result.tableLabel || "Takeaway" },
+        ...(order && order.guests > 0 ? [{ label: "Guests", value: String(order.guests) }] : []),
+        { label: "Date", value: printedAt },
+        ...(cashier ? [{ label: "Cashier", value: cashier }] : []),
+      ],
+      // If the live order snapshot is gone (for example after a hard refresh)
+      // fall back to the formatted lines the server already prepared.
+      ...(items.length > 0 ? { items, totals, payments } : { lines: result.receipt }),
+      change: result.changeDue > 0 ? { label: "Change", value: formatMoney(result.changeDue), tone: "ok" } : undefined,
+    };
+  }, [order, result, settings, restaurant, cashier, printedAt]);
+
+  const receiptData = receipt;
+
+  return (
+    <div className="mx-auto w-full max-w-6xl px-3 py-5 sm:px-6 sm:py-8">
+      {/* ------------------------------------------------------ settled banner */}
+      <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-ok/30 bg-ok-soft/70 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <div className="flex items-start gap-3">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-ok text-white">
+            <Icon name="check" className="size-6" />
+          </span>
+          <div className="min-w-0">
+            <h1 className="text-xl font-extrabold leading-tight text-ink">Check closed</h1>
+            <p className="mt-0.5 text-sm text-ink-soft">
+              {result.tableLabel ? `Table ${result.tableLabel}` : "Walk-in"} · Check #{result.checkNumber ?? "—"} · {printedAt}
+            </p>
+          </div>
+        </div>
         {result.changeDue > 0 && (
-          <div className="mt-2 w-full rounded-xl bg-ok-soft px-4 py-3">
-            <p className="text-xs font-bold uppercase tracking-wide text-ok">Give change</p>
-            <p className="tnum text-3xl font-black text-ok">{formatMoney(result.changeDue)}</p>
+          <div className="rounded-xl border border-ok/25 bg-paper-raised px-4 py-2.5 text-left sm:text-right">
+            <p className="text-caption font-black uppercase tracking-[0.09em] text-ok">Give change</p>
+            <p className="tnum text-2xl font-black leading-tight text-ok">{formatMoney(result.changeDue)}</p>
           </div>
         )}
-
-        <dl className="mt-2 w-full space-y-1 text-left text-xs">
-          <div className="flex justify-between">
-            <dt className="text-ink-soft">Subtotal</dt>
-            <dd className="tnum font-semibold">{formatMoney(result.subtotal)}</dd>
-          </div>
-          {result.discount > 0 && (
-            <div className="flex justify-between">
-              <dt className="text-ink-soft">Discount</dt>
-              <dd className="tnum font-semibold text-late">− {formatMoney(result.discount)}</dd>
-            </div>
-          )}
-          <div className="flex justify-between">
-            <dt className="text-ink-soft">VAT</dt>
-            <dd className="tnum font-semibold">{formatMoney(result.vat)}</dd>
-          </div>
-          {result.serviceCharge > 0 && (
-            <div className="flex justify-between">
-              <dt className="text-ink-soft">Service charge</dt>
-              <dd className="tnum font-semibold">{formatMoney(result.serviceCharge)}</dd>
-            </div>
-          )}
-          <div className="flex justify-between border-t border-rule pt-1">
-            <dt className="font-extrabold text-ink">Total</dt>
-            <dd className="tnum text-base font-black text-ink">{formatMoney(result.total)}</dd>
-          </div>
-          {result.tip > 0 && (
-            <div className="flex justify-between">
-              <dt className="text-ink-soft">Tip</dt>
-              <dd className="tnum font-bold text-ok">{formatMoney(result.tip)}</dd>
-            </div>
-          )}
-          {result.grandTotal !== result.total && (
-            <div className="flex justify-between">
-              <dt className="font-extrabold text-ink">Grand total</dt>
-              <dd className="tnum font-black text-ink">{formatMoney(result.grandTotal)}</dd>
-            </div>
-          )}
-        </dl>
-
-        <div className="mt-2 w-full space-y-1 border-t border-rule pt-2 text-left">
-          {result.tenders.map((tender) => (
-            <p key={tender.id} className="flex justify-between text-xs">
-              <span className="text-ink-soft">
-                {tender.method}
-                {tender.label ? ` · ${tender.label}` : ""}
-                {tender.tip ? ` (+${formatMoney(tender.tip)} tip)` : ""}
-              </span>
-              <span className="tnum font-bold text-ink">{formatMoney(tender.amount)}</span>
-            </p>
-          ))}
-        </div>
-
-        <p className="mt-2 text-xs text-ink-faint">
-          {result.stockMovements} stock movement{result.stockMovements === 1 ? "" : "s"} posted to the inventory ledger.
-        </p>
       </div>
 
-      <Card title="Receipt" icon="receipt" className="scroll-y max-h-[320px]">
-        <div className="font-mono text-xs leading-relaxed text-ink-soft">
-          {result.receipt.map((line, index) => (
-            <p
-              key={`${line.label}-${index}`}
-              className={`flex justify-between gap-3 ${line.emphasis ? "font-bold text-ink" : ""}`}
-            >
-              <span className="whitespace-pre-wrap">{line.label}</span>
-              <span className="tnum shrink-0">{line.value}</span>
-            </p>
-          ))}
-        </div>
-      </Card>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)] lg:items-start">
+        {/* ---------------------------------------------------- receipt preview */}
+        <section className="order-2 lg:order-1 lg:sticky lg:top-24">
+          <div className="card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule bg-paper-sunken/70 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-sm font-extrabold text-ink">Receipt</p>
+                <p className="text-caption text-ink-faint">Looks exactly like the printed ticket.</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <PrintReceiptButton data={receiptData} label="Print receipt" size="sm" variant="primary" />
+                <PrintReceiptButton data={receiptData} label="58 mm" size="sm" variant="ghost" paperWidth={58} />
+              </div>
+            </div>
+            <div className="max-h-[62vh] overflow-y-auto bg-paper-sunken/40 px-3 py-4 sm:max-h-none sm:overflow-visible">
+              <ReceiptTicket data={receiptData} />
+            </div>
+          </div>
+        </section>
 
-      <div className="flex gap-2">
-        <Button variant="primary" size="lg" className="flex-1" onClick={onDone}>
-          <Icon name="pos" className="size-4" />
-          New ticket
-        </Button>
-        <Button variant="soft" size="lg" onClick={onFloor}>
-          <Icon name="floor" className="size-4" />
-          Floor
-        </Button>
+        {/* ------------------------------------------------------- money summary */}
+        <section className="order-1 flex flex-col gap-3 lg:order-2">
+          <Card title="Amount settled" icon="cash" accent="var(--color-brand-500)">
+            <dl className="space-y-1.5 text-sm">
+              <ReceiptRow label="Subtotal" value={formatMoney(result.subtotal)} />
+              {result.discount > 0 && <ReceiptRow label="Discount" value={`− ${formatMoney(result.discount)}`} tone="var(--color-late)" />}
+              <ReceiptRow label="VAT" value={formatMoney(result.vat)} />
+              {result.serviceCharge > 0 && <ReceiptRow label="Service charge" value={formatMoney(result.serviceCharge)} />}
+              <div className="border-t border-rule pt-1.5">
+                <ReceiptRow label="Total" value={formatMoney(result.total)} strong />
+              </div>
+              {result.tip > 0 && <ReceiptRow label="Tip" value={formatMoney(result.tip)} tone="var(--color-ok)" />}
+              {result.grandTotal !== result.total && (
+                <ReceiptRow label="Grand total" value={formatMoney(result.grandTotal)} strong />
+              )}
+              {result.changeDue > 0 && (
+                <div className="!mt-2 flex items-center justify-between rounded-xl bg-ok-soft px-3 py-2">
+                  <dt className="font-extrabold text-ok">Change due</dt>
+                  <dd className="tnum text-lg font-black text-ok">{formatMoney(result.changeDue)}</dd>
+                </div>
+              )}
+            </dl>
+          </Card>
+
+          <Card title="Payments taken" icon="wallet" action={<Chip tone="ok" dot>Settled</Chip>}>
+            <ul className="divide-y divide-rule">
+              {result.tenders.map((tender) => (
+                <li key={tender.id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2 first:pt-0 last:pb-0">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-ink">{tenderMethodLabel(tender.method)}</p>
+                    {tender.label && <p className="truncate text-caption text-ink-faint">{tender.label}</p>}
+                  </div>
+                  <div className="text-right">
+                    <p className="tnum text-sm font-extrabold text-ink">{formatMoney(tender.amount)}</p>
+                    {tender.tip > 0 && <p className="tnum text-caption font-semibold text-ok">+ {formatMoney(tender.tip)} tip</p>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 border-t border-rule pt-2 text-caption text-ink-faint">
+              {result.stockMovements} stock movement{result.stockMovements === 1 ? "" : "s"} posted to the inventory ledger.
+            </p>
+          </Card>
+
+          <div className="card flex flex-col gap-2 p-3 sm:flex-row">
+            <Button variant="primary" size="lg" className="flex-1" onClick={onDone}>
+              <Icon name="pos" className="size-4" />
+              New ticket
+            </Button>
+            <Button variant="soft" size="lg" className="flex-1" onClick={onFloor}>
+              <Icon name="floor" className="size-4" />
+              Floor
+            </Button>
+          </div>
+        </section>
       </div>
+    </div>
+  );
+}
+
+function ReceiptRow({ label, value, tone, strong }: { label: string; value: string; tone?: string; strong?: boolean }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className={strong ? "font-extrabold text-ink" : "text-ink-soft"}>{label}</dt>
+      <dd className={`tnum shrink-0 ${strong ? "text-base font-black text-ink" : "font-semibold"}`} style={tone ? { color: tone } : undefined}>
+        {value}
+      </dd>
     </div>
   );
 }

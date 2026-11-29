@@ -191,6 +191,31 @@
     padding: 20px;
   }
 
+  /**
+   * Standard page body. Several screens use a bare `.page` wrapper around their
+   * cards; this gives them the same breathing room and readable max width as
+   * the dashboard pages instead of rendering flush against the shell edges.
+   */
+  .page {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    width: 100%;
+    max-width: 1500px;
+    margin-inline: auto;
+    padding: 16px;
+  }
+  @media (min-width: 640px) {
+    .page {
+      padding: 24px;
+    }
+  }
+  @media (min-width: 1280px) {
+    .page {
+      padding: 32px;
+    }
+  }
+
   .chip {
     display: inline-flex;
     align-items: center;
@@ -438,6 +463,17 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  /**
+   * Wide operational tables stay usable on a phone: the table keeps its
+   * columns and the wrapper scrolls, instead of the page itself sliding
+   * sideways. Always pair a table with this wrapper.
+   */
+  .scroll-x {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
@@ -446,5 +482,62 @@
   }
   .safe-bottom {
     padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  /* Keeps long ids, emails and codes from forcing a horizontal scrollbar. */
+  .break-anywhere {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}
+
+/* ------------------------------------------------------------- receipt print */
+/**
+ * A receipt is printed from the hidden `.receipt-print-sheet` portal that
+ * `PrintReceiptButton` mounts. While that sheet exists, every other body child
+ * is hidden so only the ticket reaches the printer, black on white, at the
+ * roll width set by the component's `@page` rule.
+ */
+.receipt-print-sheet {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  body > *:not(.receipt-print-sheet) {
+    display: none !important;
+  }
+
+  .receipt-print-sheet {
+    display: block !important;
+    color: #000 !important;
+  }
+
+  .receipt-print-sheet .receipt-paper {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  .receipt-print-sheet .receipt-paper * {
+    color: #000 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .receipt-print-sheet .receipt-paper img {
+    filter: grayscale(1);
   }
 }

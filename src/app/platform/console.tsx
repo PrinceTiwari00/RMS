@@ -78,6 +78,12 @@ interface Handoff {
 
 type Tab = "restaurants" | "operators" | "activity";
 
+const STATUS_FILTERS: { value: "all" | "active" | "suspended"; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "active", label: "Active" },
+  { value: "suspended", label: "Suspended" },
+];
+
 const PLANS: { value: TenantRow["plan"]; label: string }[] = [
   { value: "free", label: "Free — 1 store, setup only" },
   { value: "standard", label: "Standard — full back office" },
@@ -104,6 +110,8 @@ export function PlatformConsole({
   const [creating, setCreating] = useState(false);
   const [handoff, setHandoff] = useState<Handoff | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "suspended">("all");
 
   const refresh = useCallback(async () => {
     try {
@@ -137,6 +145,17 @@ export function PlatformConsole({
       openOrders: tenants.reduce((sum, tenant) => sum + tenant.stats.openOrders, 0),
     };
   }, [tenants]);
+
+  const visibleTenants = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return tenants.filter((tenant) => {
+      if (statusFilter !== "all" && tenant.status !== statusFilter) return false;
+      if (!needle) return true;
+      return `${tenant.name} ${tenant.code} ${tenant.contactName} ${tenant.contactEmail} ${tenant.contactPhone}`
+        .toLowerCase()
+        .includes(needle);
+    });
+  }, [tenants, query, statusFilter]);
 
   const setStatus = async (tenant: TenantRow, status: "active" | "suspended") => {
     setBusyId(tenant.id);
@@ -197,34 +216,39 @@ export function PlatformConsole({
 
   return (
     <div className="min-h-screen bg-paper">
-      <header className="border-b border-rule bg-stage text-stage-ink">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3">
-          <span className="flex size-9 items-center justify-center rounded-xl bg-brand-500 text-sm font-black text-white">
+      <header className="sticky top-0 z-30 border-b border-rule bg-stage text-stage-ink">
+        <div className="mx-auto flex max-w-7xl items-center gap-3 px-3 py-3 sm:px-6 lg:px-8">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-500 text-sm font-black text-white">
             RMS
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-extrabold leading-tight">Platform console</p>
-            <p className="text-xs text-stage-soft">Super admin · restaurant registry</p>
+            <p className="truncate text-sm font-extrabold leading-tight">Platform console</p>
+            <p className="hidden truncate text-xs text-stage-soft sm:block">Super admin · restaurant registry</p>
           </div>
-          <div className="flex items-center gap-2">
-            {demoMode && <Chip tone="warn">Demo mode</Chip>}
-            <div className="text-right">
-              <p className="text-xs font-bold text-stage-ink">{account.name}</p>
-              <p className="text-caption text-stage-soft">{account.email}</p>
+          <div className="flex shrink-0 items-center gap-2">
+            {demoMode && (
+              <span className="hidden sm:inline-flex">
+                <Chip tone="warn">Demo mode</Chip>
+              </span>
+            )}
+            <div className="hidden min-w-0 text-right sm:block">
+              <p className="truncate text-xs font-bold text-stage-ink">{account.name}</p>
+              <p className="truncate text-caption text-stage-soft">{account.email}</p>
             </div>
             <button
               type="button"
               onClick={onSignOut}
-              className="rounded-lg border border-stage-rule px-2.5 py-1.5 text-xs font-bold text-stage-soft transition-colors hover:text-stage-ink"
+              className="flex min-h-9 items-center gap-1.5 rounded-lg border border-stage-rule px-2.5 py-1.5 text-xs font-bold text-stage-soft transition-colors hover:text-stage-ink"
             >
-              Sign out
+              <Icon name="logout" className="size-3.5" />
+              <span className="hidden sm:inline">Sign out</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6">
-        <div className="mb-5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+      <main className="mx-auto max-w-7xl px-3 py-5 sm:px-6 sm:py-6 lg:px-8">
+        <div className="mb-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
           <SummaryTile label="Restaurants" value={summary.total} />
           <SummaryTile label="Active" value={summary.active} tone="ok" />
           <SummaryTile label="Suspended" value={summary.suspended} tone={summary.suspended ? "warn" : "neutral"} />
@@ -238,34 +262,37 @@ export function PlatformConsole({
           </p>
         )}
 
-        <div className="mb-4 flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ["restaurants", "Restaurants", tenants.length],
-              ["operators", "Operators", accounts.length],
-              ["activity", "Activity", audit.length],
-            ] as [Tab, string, number][]
-          ).map(([key, label, count]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setTab(key)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                tab === key ? "bg-brand-500 text-white" : "bg-paper-raised text-ink-soft hover:text-ink"
-              }`}
-            >
-              {label}
-              <span className={`ml-1.5 rounded px-1 text-caption ${tab === key ? "bg-white/20" : "bg-paper-sunken"}`}>
-                {count}
-              </span>
-            </button>
-          ))}
-          <div className="ml-auto flex items-center gap-2">
+        <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 no-scrollbar sm:pb-0">
+            {(
+              [
+                ["restaurants", "Restaurants", tenants.length],
+                ["operators", "Operators", accounts.length],
+                ["activity", "Activity", audit.length],
+              ] as [Tab, string, number][]
+            ).map(([key, label, count]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={`flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  tab === key ? "bg-brand-500 text-white" : "bg-paper-raised text-ink-soft hover:text-ink"
+                }`}
+              >
+                {label}
+                <span className={`tnum rounded px-1 text-caption ${tab === key ? "bg-white/20" : "bg-paper-sunken"}`}>
+                  {count}
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => void refresh()}
-              className="rounded-lg px-2 py-1.5 text-xs font-bold text-ink-faint hover:text-ink"
+              className="flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-ink-faint hover:text-ink"
             >
+              <Icon name="refresh" className="size-3.5" />
               Refresh
             </button>
             {tab === "restaurants" && (
@@ -275,7 +302,7 @@ export function PlatformConsole({
                   setCreating(true);
                   setHandoff(null);
                 }}
-                className="btn btn-primary !px-3 !py-1.5 !text-xs"
+                className="btn btn-primary flex-1 !px-3 !py-2 !text-xs sm:flex-none"
               >
                 <Icon name="plus" className="size-4" /> New restaurant
               </button>
@@ -304,7 +331,7 @@ export function PlatformConsole({
           </div>
         ) : tab === "restaurants" ? (
           tenants.length === 0 ? (
-            <div className="card">
+            <div className="card p-4 sm:p-6">
               <Empty
                 icon="inventory"
                 title="No restaurants yet"
@@ -312,18 +339,64 @@ export function PlatformConsole({
               />
             </div>
           ) : (
-            <div className="grid gap-3">
-              {tenants.map((tenant) => (
-                <RestaurantCard
-                  key={tenant.id}
-                  tenant={tenant}
-                  busy={busyId === tenant.id}
-                  onStatus={(status) => void setStatus(tenant, status)}
-                  onResetPin={(pin, reason) => void resetAdminPin(tenant, pin, reason)}
-                  onUpdate={(patch) => void updateDetails(tenant, patch)}
-                />
-              ))}
-            </div>
+            <>
+              <div className="card mb-3 flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
+                <div className="relative flex-1">
+                  <Icon
+                    name="search"
+                    className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint"
+                  />
+                  <TextInput
+                    value={query}
+                    onChange={setQuery}
+                    placeholder="Search name, code, owner or phone…"
+                    className="pl-9"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {STATUS_FILTERS.map((filter) => (
+                    <button
+                      key={filter.value}
+                      type="button"
+                      onClick={() => setStatusFilter(filter.value)}
+                      className={`min-h-8 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors ${
+                        statusFilter === filter.value
+                          ? "bg-brand-500 text-white"
+                          : "bg-paper-sunken text-ink-soft hover:text-ink"
+                      }`}
+                    >
+                      {filter.label}
+                    </button>
+                  ))}
+                  <span className="tnum ml-1 text-caption text-ink-faint">
+                    {visibleTenants.length} of {tenants.length}
+                  </span>
+                </div>
+              </div>
+
+              {visibleTenants.length === 0 ? (
+                <div className="card p-4">
+                  <Empty
+                    icon="search"
+                    title="No restaurants match"
+                    hint="Clear the search, or switch the status filter back to All."
+                  />
+                </div>
+              ) : (
+                <div className="grid gap-3">
+                  {visibleTenants.map((tenant) => (
+                    <RestaurantCard
+                      key={tenant.id}
+                      tenant={tenant}
+                      busy={busyId === tenant.id}
+                      onStatus={(status) => void setStatus(tenant, status)}
+                      onResetPin={(pin, reason) => void resetAdminPin(tenant, pin, reason)}
+                      onUpdate={(patch) => void updateDetails(tenant, patch)}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
           )
         ) : tab === "operators" ? (
           <OperatorsPanel accounts={accounts} onChanged={() => void refresh()} currentId={account.id} />
@@ -403,52 +476,77 @@ function RestaurantCard({
   };
 
   return (
-    <article className={`card ${suspended ? "opacity-80" : ""}`}>
-      <div className="flex flex-wrap items-start gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-500 text-sm font-black text-white">
-          {tenant.name.slice(0, 2).toUpperCase()}
-        </span>
-        <div className="min-w-0 flex-1">
+    <article className={`card overflow-hidden ${suspended ? "border-rule" : ""}`}>
+      <div className="flex flex-col gap-4 p-4 sm:p-5">
+        {/* --------------------------------------------------------- identity */}
+        <div className="flex flex-wrap items-start gap-3">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-500 text-sm font-black text-white">
+            {tenant.name.slice(0, 2).toUpperCase()}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <h3 className="max-w-full truncate text-lg font-extrabold leading-tight text-ink">{tenant.name}</h3>
+              <span className="rounded bg-paper-sunken px-1.5 py-0.5 font-mono text-caption font-bold text-ink-soft">
+                {tenant.code}
+              </span>
+              <Chip tone={suspended ? "late" : "ok"} dot>
+                {suspended ? "Suspended" : "Active"}
+              </Chip>
+            </div>
+            <p className="mt-1 truncate text-xs text-ink-faint">{tenant.tagline || "No tagline set"}</p>
+          </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <h3 className="truncate text-lg font-extrabold text-ink">{tenant.name}</h3>
-            <span className="rounded bg-paper-sunken px-1.5 py-0.5 font-mono text-caption font-bold text-ink-soft">
-              {tenant.code}
-            </span>
-            <Chip tone={suspended ? "late" : "ok"} dot>
-              {suspended ? "Suspended" : "Active"}
-            </Chip>
             <Chip tone="neutral">{tenant.planName}</Chip>
-            {tenant.staffLimit !== null && tenant.stats.staff >= tenant.staffLimit && (
-              <Chip tone="warn">At seat limit</Chip>
-            )}
+            {tenant.staffLimit !== null && tenant.stats.staff >= tenant.staffLimit && <Chip tone="warn">At seat limit</Chip>}
             {!tenant.stats.healthy && <Chip tone="warn">Database unreadable</Chip>}
           </div>
-          <p className="mt-0.5 truncate text-xs text-ink-faint">
-            {tenant.tagline || "No tagline"} · admin {tenant.adminName || "—"} · PIN {tenant.pinLength} digits · created{" "}
-            {tenant.createdAt.slice(0, 10)}
-          </p>
-          {tenant.contactEmail && (
-            <p className="truncate text-xs text-ink-faint">
-              {tenant.contactName || "Owner"} · {tenant.contactEmail}
-              {tenant.contactPhone ? ` · ${tenant.contactPhone}` : ""}
-            </p>
-          )}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" onClick={() => void copyLink()} className="btn btn-ghost !px-2.5 !py-1.5 !text-xs">
+
+        {/* ----------------------------------------------------------- details */}
+        <dl className="grid gap-x-5 gap-y-3 rounded-xl border border-rule/80 bg-paper-sunken/50 px-3.5 py-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+          <Detail label="Restaurant admin" value={tenant.adminName || "—"} />
+          <Detail
+            label="Owner contact"
+            value={[tenant.contactName || "Owner", tenant.contactEmail].filter(Boolean).join(" · ") || "—"}
+            sub={tenant.contactPhone || undefined}
+          />
+          <Detail label="PIN length" value={`${tenant.pinLength} digits`} />
+          <Detail label="Created" value={tenant.createdAt.slice(0, 10)} />
+        </dl>
+
+        {/* ----------------------------------------------------------- metrics */}
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+          <Metric
+            label="Staff"
+            value={tenant.staffLimit === null ? String(tenant.stats.staff) : `${tenant.stats.staff}/${tenant.staffLimit}`}
+          />
+          <Metric label="Managers" value={String(tenant.stats.managers)} />
+          <Metric label="Menu items" value={String(tenant.stats.menuItems)} />
+          <Metric label="Tables" value={String(tenant.stats.tables)} />
+          <Metric label="Open tickets" value={String(tenant.stats.openOrders)} />
+          <Metric label="Sales today" value={formatMoneyShort(tenant.stats.salesToday)} />
+        </div>
+
+        {/* ----------------------------------------------------------- actions */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-rule pt-3">
+          <button
+            type="button"
+            onClick={() => void copyLink()}
+            className="btn btn-ghost flex-1 !px-2.5 !py-2 !text-xs sm:flex-none"
+          >
             <Icon name="qr" className="size-3.5" /> Sign-in link
           </button>
           <button
             type="button"
             onClick={() => setResetting((current) => !current)}
-            className="btn btn-ghost !px-2.5 !py-1.5 !text-xs"
+            className="btn btn-ghost flex-1 !px-2.5 !py-2 !text-xs sm:flex-none"
           >
-            <Icon name="lock" className="size-3.5" /> Reset admin PIN
+            <Icon name="lock" className="size-3.5" /> Reset PIN
           </button>
           <button
             type="button"
             onClick={() => setEditing((current) => !current)}
-            className="btn btn-ghost !px-2.5 !py-1.5 !text-xs"
+            className="btn btn-ghost flex-1 !px-2.5 !py-2 !text-xs sm:flex-none"
           >
             <Icon name="edit" className="size-3.5" /> Details
           </button>
@@ -456,7 +554,7 @@ function RestaurantCard({
             type="button"
             disabled={busy}
             onClick={() => onStatus(suspended ? "active" : "suspended")}
-            className={`btn !px-2.5 !py-1.5 !text-xs ${suspended ? "btn-primary" : "btn-danger"}`}
+            className={`btn flex-1 !px-2.5 !py-2 !text-xs sm:flex-none ${suspended ? "btn-primary" : "btn-danger"}`}
           >
             {busy ? <Spinner className="size-3.5" /> : <Icon name={suspended ? "check" : "alert"} className="size-3.5" />}
             {suspended ? "Reactivate" : "Suspend"}
@@ -464,22 +562,11 @@ function RestaurantCard({
         </div>
       </div>
 
-      <div className="mt-3 grid grid-cols-3 gap-2 border-t border-rule pt-3 sm:grid-cols-6">
-        <Metric
-          label="Staff"
-          value={tenant.staffLimit === null ? String(tenant.stats.staff) : `${tenant.stats.staff}/${tenant.staffLimit}`}
-        />
-        <Metric label="Managers" value={String(tenant.stats.managers)} />
-        <Metric label="Menu items" value={String(tenant.stats.menuItems)} />
-        <Metric label="Tables" value={String(tenant.stats.tables)} />
-        <Metric label="Open tickets" value={String(tenant.stats.openOrders)} />
-        <Metric label="Sales today" value={formatMoneyShort(tenant.stats.salesToday)} />
-      </div>
-
       {editing && (
-        <div className="mt-3 rounded-xl border border-rule bg-paper-sunken p-3">
-          <p className="text-xs font-bold text-ink">Restaurant details</p>
-          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <div className="border-t border-rule bg-paper-sunken/40 p-4 sm:p-5">
+          <p className="text-sm font-bold text-ink">Restaurant details</p>
+          <p className="mt-0.5 text-caption text-ink-faint">These appear on the sign-in screen, receipts and reports.</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <Field label="Name">
               <TextInput value={draft.name} onChange={(value) => setDraft({ ...draft, name: value })} />
             </Field>
@@ -509,14 +596,14 @@ function RestaurantCard({
               <TextInput value={draft.contactPhone} onChange={(value) => setDraft({ ...draft, contactPhone: value })} />
             </Field>
           </div>
-          <div className="mt-2 flex items-center justify-end gap-2">
-            <button type="button" className="btn btn-ghost !px-3 !py-1.5 !text-xs" onClick={() => setEditing(false)}>
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+            <button type="button" className="btn btn-ghost !px-3 !py-2 !text-xs" onClick={() => setEditing(false)}>
               Cancel
             </button>
             <button
               type="button"
               disabled={busy || !draft.name.trim()}
-              className="btn btn-primary !px-3 !py-1.5 !text-xs"
+              className="btn btn-primary !px-3 !py-2 !text-xs"
               onClick={() => {
                 onUpdate(draft);
                 setEditing(false);
@@ -529,13 +616,13 @@ function RestaurantCard({
       )}
 
       {resetting && (
-        <div className="mt-3 rounded-xl border border-rule bg-paper-sunken p-3">
-          <p className="text-xs font-bold text-ink">Set a new restaurant admin PIN</p>
+        <div className="border-t border-rule bg-paper-sunken/40 p-4 sm:p-5">
+          <p className="text-sm font-bold text-ink">Set a new restaurant admin PIN</p>
           <p className="mt-0.5 text-xs leading-relaxed text-ink-faint">
-            The owner signs in with this PIN. It is hashed in the restaurant database and shown once here — nothing
-            else in the restaurant is changed.
+            The owner signs in with this PIN. It is hashed in the restaurant database and shown once here — nothing else
+            in the restaurant is changed.
           </p>
-          <div className="mt-2 grid gap-2 sm:grid-cols-[140px_1fr_auto]">
+          <div className="mt-3 grid gap-2 sm:grid-cols-[140px_minmax(0,1fr)_auto]">
             <TextInput
               value={pin}
               onChange={(value) => setPin(value.replace(/\D/g, "").slice(0, 6))}
@@ -561,16 +648,36 @@ function RestaurantCard({
         </div>
       )}
 
-      {tenant.notes && <p className="mt-2 text-xs italic text-ink-faint">{tenant.notes}</p>}
+      {tenant.notes && (
+        <p className="border-t border-rule bg-paper-sunken/30 px-4 py-2.5 text-xs italic text-ink-faint sm:px-5">
+          {tenant.notes}
+        </p>
+      )}
     </article>
+  );
+}
+
+function Detail({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-caption font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</dt>
+      <dd className="mt-0.5 truncate font-semibold text-ink" title={value}>
+        {value}
+      </dd>
+      {sub && (
+        <dd className="truncate text-caption text-ink-faint" title={sub}>
+          {sub}
+        </dd>
+      )}
+    </div>
   );
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div>
-      <p className="text-caption font-bold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
-      <p className="tnum text-sm font-extrabold text-ink">{value}</p>
+    <div className="rounded-lg border border-rule/70 bg-paper-raised px-2.5 py-2">
+      <p className="truncate text-caption font-bold uppercase tracking-[0.06em] text-ink-faint">{label}</p>
+      <p className="tnum truncate text-sm font-extrabold text-ink">{value}</p>
     </div>
   );
 }
@@ -856,7 +963,7 @@ function OperatorsPanel({
 
   return (
     <div className="grid gap-3 lg:grid-cols-[1.2fr_.8fr]">
-      <div className="card">
+      <div className="card p-4 sm:p-5">
         <h3 className="text-lg font-bold text-ink">Platform operators</h3>
         <p className="mt-0.5 text-xs text-ink-faint">
           Operators can create and suspend restaurants. They cannot open a restaurant&apos;s orders without that
@@ -885,7 +992,7 @@ function OperatorsPanel({
         </ul>
       </div>
 
-      <div className="card">
+      <div className="card p-4 sm:p-5">
         <h3 className="text-lg font-bold text-ink">Add an operator</h3>
         <p className="mt-0.5 text-xs text-ink-faint">Minimum 10 characters. Use a password manager.</p>
         {error && <p className="mt-2 rounded-lg bg-late-soft px-2.5 py-2 text-xs font-semibold text-late">{error}</p>}
@@ -918,14 +1025,15 @@ function OperatorsPanel({
 function ActivityPanel({ entries }: { entries: AuditRow[] }) {
   if (!entries.length) {
     return (
-      <div className="card">
+      <div className="card p-4 sm:p-6">
         <Empty icon="report" title="No platform activity yet" hint="Creating, suspending and resetting restaurants is recorded here." />
       </div>
     );
   }
   return (
     <div className="card overflow-hidden !p-0">
-      <table className="w-full text-left text-xs">
+      <div className="scroll-x">
+      <table className="w-full min-w-[720px] text-left text-xs">
         <thead className="border-b border-rule bg-paper-sunken text-caption uppercase tracking-[0.07em] text-ink-faint">
           <tr>
             <th className="px-3 py-2 font-bold">When</th>
@@ -947,6 +1055,7 @@ function ActivityPanel({ entries }: { entries: AuditRow[] }) {
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
