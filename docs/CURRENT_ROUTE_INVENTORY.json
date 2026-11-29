@@ -1602,7 +1602,7 @@
     },
     {
       "file": "src/server/reconciliation.ts",
-      "lines": 158,
+      "lines": 276,
       "route": null,
       "imports": [
         "node:crypto",
@@ -1621,12 +1621,13 @@
       ],
       "calls": [],
       "functions": [
-        "reconciliationReport",
-        "openReconciliationDay",
-        "saveReconcileDraft",
         "addReconcileEntry",
+        "closeReconciliation",
+        "openReconciliationDay",
+        "reconciliationReport",
+        "reopenReconciliation",
         "reviewReconciliation",
-        "closeReconciliation"
+        "saveReconcileDraft"
       ],
       "directSqlTables": [
         "z_reports",

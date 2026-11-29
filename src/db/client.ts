@@ -302,6 +302,33 @@ export function migrate(): void {
   ensureColumn(connection, "business_days", "closed_by_id", "TEXT");
   ensureColumn(connection, "business_days", "reconcile_draft", "TEXT");
   ensureColumn(connection, "business_days", "reconcile_revision", "INTEGER NOT NULL DEFAULT 0");
+  // Reopened closings are kept as superseded reports rather than deleted.
+  ensureColumn(connection, "business_days", "carried_from_report_id", "TEXT");
+  for (const column of ["reopened_at", "reopened_by"]) ensureColumn(connection, "business_days", column, "TEXT");
+  for (const column of ["superseded_at", "superseded_by"]) ensureColumn(connection, "z_reports", column, "TEXT");
+  ensureColumn(connection, "z_reports", "superseded_reason", "TEXT NOT NULL DEFAULT ''");
+  // An older file's trigger refuses any second report; rebuild it so a date can
+  // hold one active report plus the superseded closings a reopen creates.
+  connection.exec(`DROP TRIGGER IF EXISTS z_report_one_close;
+    CREATE TRIGGER z_report_one_close BEFORE INSERT ON z_reports
+    WHEN EXISTS(SELECT 1 FROM z_reports WHERE business_date=NEW.business_date AND superseded_at IS NULL)
+    BEGIN SELECT RAISE(ABORT,'This business day already has a saved Z Report'); END;`);
+  connection.exec(`DROP TRIGGER IF EXISTS closed_day_manual_insert;
+    DROP TRIGGER IF EXISTS closed_day_manual_update;
+    DROP TRIGGER IF EXISTS closed_day_payment_insert;
+    DROP TRIGGER IF EXISTS closed_day_payment_capture;
+    CREATE TRIGGER closed_day_manual_insert BEFORE INSERT ON day_book_entries
+    WHEN EXISTS(SELECT 1 FROM business_days WHERE business_date=NEW.business_date AND status='closed') OR EXISTS(SELECT 1 FROM z_reports WHERE business_date=NEW.business_date AND superseded_at IS NULL)
+    BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;
+    CREATE TRIGGER closed_day_manual_update BEFORE UPDATE ON day_book_entries
+    WHEN EXISTS(SELECT 1 FROM business_days WHERE business_date=OLD.business_date AND status='closed') OR EXISTS(SELECT 1 FROM z_reports WHERE business_date=OLD.business_date AND superseded_at IS NULL)
+    BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;
+    CREATE TRIGGER closed_day_payment_insert BEFORE INSERT ON payments
+    WHEN NEW.status='captured' AND EXISTS(SELECT 1 FROM z_reports WHERE business_date=COALESCE(NEW.business_date,(SELECT business_date FROM orders WHERE id=NEW.order_id),substr(NEW.created_at,1,10)) AND superseded_at IS NULL)
+    BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;
+    CREATE TRIGGER closed_day_payment_capture BEFORE UPDATE OF status ON payments
+    WHEN NEW.status='captured' AND OLD.status<>'captured' AND EXISTS(SELECT 1 FROM z_reports WHERE business_date=COALESCE(NEW.business_date,(SELECT business_date FROM orders WHERE id=NEW.order_id),substr(NEW.created_at,1,10)) AND superseded_at IS NULL)
+    BEGIN SELECT RAISE(ABORT,'This business day is closed'); END;`);
   ensureColumn(connection, "menu_items", "spice_level", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(connection, "menu_items", "upsell_item_id", "TEXT");
   ensureColumn(connection, "menu_items", "upsell_discount_percent", "INTEGER NOT NULL DEFAULT 20");

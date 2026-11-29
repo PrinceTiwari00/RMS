@@ -3,7 +3,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { migrate, resetConnection, run, uuid } from "@/db/client";
 import { addReconcileEntry, openReconciliationDay, reconciliationReport, reviewReconciliation, saveReconcileDraft } from "@/server/reconciliation";
-import { closeBusinessDay } from "@/server/reports";
+import { closeBusinessDay, reopenBusinessDay } from "@/server/reports";
 import { CASH_DENOMINATIONS } from "@/domain/reconciliation";
 import type { SessionUser } from "@/types";
 const state=vi.hoisted(()=>({response:null as unknown,allowed:true}));
@@ -38,12 +38,32 @@ describe("minimal Reconcile Day screen",()=>{
     for(const text of["Additional catering receipt","Electricity payment","Cash Short","Bank Short","Reconcile Manager"])expect(html).toContain(text);
     expect(html).toContain('value="1"');expect(html).toContain('value="1940.00"');
   });
-  it("renders a frozen historical report with no income actions, count editing or reopen control",()=>{
+  it("renders a frozen historical report with no income actions or count editing but with a guarded reopen",()=>{
     const report=reconciliationReport(date),input={counts:report.counts.map(row=>({denomination:row.label,counted:row.counted})),bankActual:"1940",revision:report.draftRevision};
     const review=reviewReconciliation(date,input,admin);closeBusinessDay(date,{...input,reviewToken:review.reviewToken,reviewed:true,bankConfirmed:true,varianceReviewed:true,requestId:uuid()},admin);
     state.response={report:reconciliationReport(date),currentDate:"2026-11-28",dates:[{date,status:"closed"}],serverTime:Date.now()};
     const html=renderToStaticMarkup(React.createElement(ReconcileDay));
-    expect(html).toContain("Reconcile Day / Z Report");expect(html).toContain("Previous Z Reports");expect(html).toContain("Closed by Reconcile Manager");expect(html).toContain("Opening balances for 2020-01-16");expect(html).toContain("For a correction");expect(html).not.toContain("Add Income");expect(html).not.toContain("Reopen");expect((html.match(/disabled=""/g)??[]).length).toBeGreaterThanOrEqual(9);
+    expect(html).toContain("Reconcile Day / Z Report");expect(html).toContain("Previous Z Reports");expect(html).toContain("Closed by Reconcile Manager");expect(html).toContain("Opening balances for 2020-01-16");expect(html).toContain("For a correction");expect(html).not.toContain("Add Income");expect((html.match(/disabled=""/g)??[]).length).toBeGreaterThanOrEqual(9);
+    // A closing can be undone from here, but only with an explicit reason.
+    expect(html).toContain("Was this day closed by mistake?");
+    expect(html).toContain("Reopen business day");
+  });
+  it("shows a reopened day as open again with the replaced closing kept as history",()=>{
+    // Earlier tests in this file already closed (and now reopened) this date;
+    // make sure a closing is in place, then reopen it the way the screen does.
+    if(reconciliationReport(date).status!=="closed"){
+      const report=reconciliationReport(date),input={counts:report.counts.map(row=>({denomination:row.label,counted:row.counted})),bankActual:"1940",revision:report.draftRevision};
+      const review=reviewReconciliation(date,input,admin);closeBusinessDay(date,{...input,reviewToken:review.reviewToken,reviewed:true,bankConfirmed:true,varianceReviewed:true,requestId:uuid()},admin);
+    }
+    vi.setSystemTime(new Date("2020-01-15T12:00:00Z"));
+    reopenBusinessDay(date,{reason:"Closed before the late delivery",requestId:uuid()},admin);
+    const reopened=reconciliationReport(date);
+    const html=renderToStaticMarkup(React.createElement(ReconcileView,{report:JSON.parse(JSON.stringify(reopened)),currentDate:date,onReport:()=>{},onReload:()=>{}}));
+    expect(html).toContain("This day was reopened");
+    expect(html).toContain("Replaced closings");
+    expect(html).toContain("Closed before the late delivery");
+    expect(html).toContain("Add Income");
+    expect(html).toContain("Review &amp; Close Day");
   });
   it("blocks the screen without report permission",()=>{state.allowed=false;expect(renderToStaticMarkup(React.createElement(ReconcileDay))).toContain("Report permission is required");state.allowed=true;});
 });

@@ -640,6 +640,7 @@ export interface BusinessDay {
   businessDate: string;
   openedAt: string;
   closedAt: string | null;
+  reopenCount: number;
   openingFloat: number;
   status: "open" | "closed";
   notes: string;

@@ -22,7 +22,7 @@ function assertDate(date: string) { if (!validDayBookDate(date)) throw badReques
 function assertWritable(date: string) {
   assertDate(date);
   if (date > businessDateNow()) throw badRequest("Future income and expenses cannot be posted");
-  if (get<{ status: string }>("SELECT status FROM business_days WHERE business_date=?", date)?.status === "closed" || get("SELECT id FROM z_reports WHERE business_date=?", date)) throw conflict("This business day is closed. Record corrections on an open business day with a reference to the original Z Report.");
+  if (get<{ status: string }>("SELECT status FROM business_days WHERE business_date=?", date)?.status === "closed" || get("SELECT id FROM z_reports WHERE business_date=? AND superseded_at IS NULL", date)) throw conflict("This business day is closed. Record corrections on an open business day with a reference to the original Z Report.");
 }
 function manualView(row: ManualRow): DayBookEntry {
   return { id: row.id, voucher: `DB-${String(row.sequence).padStart(6, "0")}`, businessDate: row.business_date, kind: row.kind, amount: row.amount,
@@ -110,7 +110,7 @@ export function dayBookReport(date = businessDateNow()): DayBookReport {
   const posIncome = sum((entry) => entry.source === "pos"), otherIncome = sum((entry) => entry.source === "manual" && entry.kind === "income"), expenses = sum((entry) => entry.kind === "expense");
   const cashPos = sum((entry) => entry.source === "pos" && entry.method === "cash"), cashIncome = sum((entry) => entry.source === "manual" && entry.method === "cash" && entry.kind === "income"), cashExpenses = sum((entry) => entry.method === "cash" && entry.kind === "expense");
   const day = get<{ status: string; opening_float: number }>("SELECT status,opening_float FROM business_days WHERE business_date=?", date);
-  const frozen = Boolean(get("SELECT id FROM z_reports WHERE business_date=?", date));
+  const frozen = Boolean(get("SELECT id FROM z_reports WHERE business_date=? AND superseded_at IS NULL", date));
   return { date, dayStatus: frozen || day?.status === "closed" ? "closed" : !day ? "not_opened" : "open", entries,
     totals: { posIncome, otherIncome, income: posIncome + otherIncome, expenses, net: posIncome + otherIncome - expenses, cashPos, cashIncome, cashExpenses, openingCash: day?.opening_float ?? null, expectedCash: day ? day.opening_float + cashPos + cashIncome - cashExpenses : null },
     methods: [...new Set(active.map((entry) => entry.method))].map((method) => { const income = sum((entry) => entry.method === method && entry.kind === "income"), expenses = sum((entry) => entry.method === method && entry.kind === "expense"); return { method, label: DAY_BOOK_METHODS[method as DayBookMethod] ?? method, income, expenses, net: income - expenses }; }), now: nowStamp() };

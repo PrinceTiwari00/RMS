@@ -1905,7 +1905,8 @@
       "method": "POST",
       "pattern": "/reports/zreport/reopen",
       "permission": "reports.zreport",
-      "isPublic": false
+      "isPublic": false,
+      "note": "Reopens a day closed by mistake; the replaced Z Report is kept as superseded history."
     },
     {
       "method": "POST",

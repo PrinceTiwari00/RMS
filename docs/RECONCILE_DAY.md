@@ -11,7 +11,17 @@ Open `/admin/zreport`, now labelled **Reconcile Day / Z Report**. It contains Ca
 5. Review the final summary. Confirm the figures and Bank / Online balance, explicitly acknowledge any variance, then choose **Close Day / Generate Z Report**.
 6. The actual cash counted and actual confirmed bank balance become the next day's opening balances. A saved closing report remains available by business date.
 
-Open-day manual-entry mistakes can be voided with a reason; the original entry and audit remain. A closed report cannot be destructively reopened. Corrections are entered as income or expenses on an open business date, with a reference to the original report in the note. The closed screen and the compatibility reopen endpoint explain this process.
+Open-day manual-entry mistakes can be voided with a reason; the original entry and audit remain. Corrections can also be entered as income or expenses on an open business date, with a reference to the original report in the note.
+
+### Reopening a day closed by mistake
+
+A closed day shows **Reopen business day** under its closing summary. The owner enters a reason and the date returns to open, so the missed count, payment or manual entry can be corrected before closing again.
+
+The replaced closing is not deleted: it is marked superseded, keeps its full JSON payload, and appears under **Replaced closings** on the screen with who closed it, who reopened it, when, and the reason. The day is then closed normally, and the new close becomes the single active report.
+
+Reopening is limited to the most recent closed date and only while the following business day has not started, because that day's opening balances were carried forward from this close. When the reopen happens before the next day starts, those automatic opening balances are withdrawn (`carried_from_report_id` records the report they came from) and must be reconfirmed.
+
+A review prepared before a reopen is rejected, so the day cannot be re-closed from stale figures. The count taken at closing is carried into the draft as the starting point, labelled with when it was taken. Reopen, close and carryover actions are audited; each reopen keeps its own request ID, so retries are safe.
 
 ## Calculations and payment integration
 
@@ -38,7 +48,8 @@ Transactions retain their business dates. The shared server clock now reads each
 - Closing is blocked while tickets or pending/stored payments remain unresolved, or an earlier active business day still needs closing. Empty carried days can be skipped without requiring balance re-entry.
 - Successful retries reuse their saved result; a different closing request cannot create another Z Report or add the carryover again. Opening balances are assigned once, never added to an existing balance as income.
 - The existing next-day row is updated only while open. A closed next day is protected from changes to its opening balances.
-- Historical reports return their stored JSON snapshot. They do not recompute income or expenses from current transactions, current menu prices or changed settings.
+- Historical reports return their stored JSON snapshot. They do not recompute income or expenses from current transactions, current menu prices or changed settings. A superseded report keeps its own frozen snapshot too, so a reopen never rewrites history.
+- A seeded or older snapshot that stored only tender totals and expected/counted cash is read without recomputation.
 - Unknown legacy payment categories are flagged for review before closing rather than silently classified. Original legacy reports lacking bank balances or detailed receipts retain their saved cash figures and explicitly show that missing bank information was not recorded.
 
 ## Database changes
@@ -51,13 +62,13 @@ No new table or destructive migration was needed. Existing tables are reused:
 | `day_book_entries` | Permanent manual income and expenses, request IDs, business date, descriptions and employee identity. |
 | `payments` / `orders` | Existing captured receipt source; payment capture code was not changed. |
 | `cash_counts` | All nine closing denomination counts. |
-| `z_reports` | Frozen closing JSON containing the complete reconciliation and transaction snapshot. |
+| `z_reports` | Frozen closing JSON containing the complete reconciliation and transaction snapshot; reopened closings are retained with `superseded_at`, `superseded_by` and `superseded_reason`. |
 | `audit_log` | Opening confirmation, saved count revisions, manual-entry changes, day close and carryover. |
 | `order_requests` | Reusable retry storage, with a reconciliation-specific closing scope. |
 
-Nine additive `business_days` columns were introduced: `opening_bank`, `opening_confirmed`, `opening_source_report_id`, `expected_bank`, `actual_bank`, `bank_variance`, `closed_by_id`, `reconcile_draft` and `reconcile_revision`.
+Nine additive `business_days` columns were introduced: `opening_bank`, `opening_confirmed`, `opening_source_report_id`, `expected_bank`, `actual_bank`, `bank_variance`, `closed_by_id`, `reconcile_draft` and `reconcile_revision`. The reopen feature adds `carried_from_report_id`, `reopened_at` and `reopened_by` to `business_days`, and `superseded_at`, `superseded_by` and `superseded_reason` to `z_reports`; all are additive and created on the next start.
 
-A Z Report date index and five integrity triggers prevent duplicate report insertion, manual entry insertion/update on closed days, and new or late captured payments against saved Z Reports. Existing report rows and payloads were preserved; no historical reports were removed to install a uniqueness constraint.
+A Z Report date index and five integrity triggers prevent a second *active* report for a date, manual entry insertion/update on closed days, and new or late captured payments against the active saved Z Report. Superseded reports do not re-lock a reopened day. Existing report rows and payloads were preserved; no historical reports were removed to install a uniqueness constraint.
 
 ## Files changed
 

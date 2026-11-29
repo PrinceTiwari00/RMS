@@ -2,7 +2,7 @@ import { CASH_DENOMINATIONS as DENOMINATIONS } from "@/domain/reconciliation";
 import { can } from "@/domain/permissions";
 import { conflict, forbidden } from "@/server/errors";
 import { ensureDay, type BusinessDayRow } from "@/server/business-days";
-import { closeReconciliation } from "@/server/reconciliation";
+import { closeReconciliation, reopenReconciliation } from "@/server/reconciliation";
 import type { ReconcileCloseInput } from "@/types/reconciliation";
 /**
  * Analytics service — the executive dashboard, the Product-Mix (menu engineering)
@@ -44,10 +44,11 @@ type DayRow = BusinessDayRow;
 export function ensureBusinessDay(date: string, actor: SessionUser | null = null): DayRow { return ensureDay(date, actor); }
 
 export function getBusinessDays(limit = 30): BusinessDay[] {
-  return all<DayRow & { live_sales: number; live_checks: number }>(
+  return all<DayRow & { live_sales: number; live_checks: number; reopen_count: number }>(
     `SELECT bd.*,
             (SELECT COALESCE(SUM(o.total), 0) FROM orders o WHERE o.status = 'closed' AND o.business_date = bd.business_date) AS live_sales,
-            (SELECT COUNT(*) FROM orders o WHERE o.status = 'closed' AND o.business_date = bd.business_date) AS live_checks
+            (SELECT COUNT(*) FROM orders o WHERE o.status = 'closed' AND o.business_date = bd.business_date) AS live_checks,
+            (SELECT COUNT(*) FROM z_reports z WHERE z.business_date = bd.business_date AND z.superseded_at IS NOT NULL) AS reopen_count
        FROM business_days bd ORDER BY bd.business_date DESC LIMIT ?`,
     limit,
   ).map((row) => ({
@@ -55,6 +56,7 @@ export function getBusinessDays(limit = 30): BusinessDay[] {
     businessDate: row.business_date,
     openedAt: row.opened_at,
     closedAt: row.closed_at,
+    reopenCount: Number(row.reopen_count ?? 0),
     openingFloat: row.opening_float,
     status: row.status === "closed" ? "closed" : "open",
     notes: row.notes,
@@ -367,7 +369,7 @@ export function pmixReport(from?: string, to?: string): PmixReport {
 export function buildZReport(date: string): ZReport {
   const day = ensureBusinessDay(date);
   const frozen = get<{ payload: string }>(
-    "SELECT payload FROM z_reports WHERE business_date = ? ORDER BY generated_at DESC LIMIT 1",
+    "SELECT payload FROM z_reports WHERE business_date = ? AND superseded_at IS NULL ORDER BY generated_at DESC LIMIT 1",
     date,
   );
   if (frozen) {
@@ -493,10 +495,9 @@ export function closeBusinessDay(date: string, input: ReconcileCloseInput, actor
   return closeReconciliation(date, input, actor, () => buildZReport(date));
 }
 
-/** Closed reports stay frozen. Corrections are recorded on an open day. */
-export function reopenBusinessDay(date: string, actor: SessionUser | null): void {
-  if (!actor || !can(actor.permissions, "reports.zreport")) throw forbidden("Reconcile Day requires reports.zreport permission");
-  throw conflict("Closed Z Reports are permanent. Record an income or expense correction on an open business day and reference the original report in its note.");
+/** Reopen a day closed by mistake; the replaced closing is kept as history. */
+export function reopenBusinessDay(date: string, input: { reason?: unknown; requestId?: unknown }, actor: SessionUser | null) {
+  return reopenReconciliation(date, input, actor);
 }
 
 /** Legacy theoretical breakdown; this is never used as a physical cash count. */
