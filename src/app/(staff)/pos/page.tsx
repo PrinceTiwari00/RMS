@@ -224,13 +224,13 @@ function PosTerminal() {
   const serviceRate = settings?.serviceChargeRate ?? 0;
 
   return (
-    <div className="relative flex h-[calc(100dvh-124px)] min-h-[560px] pt-14 md:pt-0">
-      <div className="absolute inset-x-0 top-0 flex h-14 items-center gap-2 border-b border-rule bg-paper-raised px-3 md:hidden">
+    <div className="relative flex h-[calc(100dvh-124px)] min-h-[480px] pt-14 lg:pt-0">
+      <div className="absolute inset-x-0 top-0 flex h-14 items-center gap-2 border-b border-rule bg-paper-raised px-3 lg:hidden">
         <button type="button" aria-pressed={mobilePanel === "menu"} onClick={() => setMobilePanel("menu")} className={`btn flex-1 ${mobilePanel === "menu" ? "btn-primary" : "btn-ghost"}`}>Menu</button>
         <button type="button" aria-pressed={mobilePanel === "ticket"} onClick={() => setMobilePanel("ticket")} className={`btn flex-1 ${mobilePanel === "ticket" ? "btn-primary" : "btn-ghost"}`}>Ticket {activeOrder ? `· ${activeOrder.itemCount} items` : ""}</button>
       </div>
       {/* ------------------------------------------------------- col 1: categories */}
-      <aside className="hidden w-[116px] shrink-0 flex-col border-r border-rule bg-paper-raised md:flex">
+      <aside className="hidden w-[116px] shrink-0 flex-col border-r border-rule bg-paper-raised lg:flex">
         <div className="scroll-y flex-1 py-2">
           <CategoryButton
             active={categoryId === "all"}
@@ -253,7 +253,7 @@ function PosTerminal() {
       </aside>
 
       {/* --------------------------------------------------------- col 2: menu grid */}
-      <section className={`${mobilePanel === "menu" ? "flex" : "hidden"} min-w-0 flex-1 flex-col md:flex`}>
+      <section className={`${mobilePanel === "menu" ? "flex" : "hidden"} min-w-0 flex-1 flex-col lg:flex`}>
         {(ordersError || floorError) && <div role="alert" className="border-b border-amber-200 bg-warn-soft p-3 text-xs"><strong>Updates interrupted.</strong> {ordersError || floorError} {lastUpdated && "Showing saved ticket data."}<button type="button" onClick={() => { void reloadOrders(); void reloadFloor(); }} className="ml-2 font-bold underline">Retry</button></div>}
         {activeOrder?.sentAt && <p className="border-b border-brand-200 bg-brand-50 px-3 py-2 text-xs text-brand-800">This ticket is in the kitchen. New items route there immediately; held courses wait for Fire.</p>}
         <div className="flex items-center gap-2 border-b border-rule bg-paper-raised px-3 py-2">
@@ -278,7 +278,7 @@ function PosTerminal() {
         </div>}
 
         {/* Horizontal category rail for narrow screens where the sidebar is hidden. */}
-        <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-b border-rule bg-paper-raised px-3 py-2 md:hidden">
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-b border-rule bg-paper-raised px-3 py-2 lg:hidden">
           <RailChip active={categoryId === "all"} onClick={() => setCategoryId("all")}>
             All
           </RailChip>
@@ -368,7 +368,7 @@ function PosTerminal() {
       </section>
 
       {/* -------------------------------------------------------- col 3: the ticket */}
-      <aside className={`${mobilePanel === "ticket" ? "flex" : "hidden"} w-full shrink-0 flex-col border-l border-rule bg-paper-raised md:flex md:w-[340px] xl:w-[380px]`}>
+      <aside className={`${mobilePanel === "ticket" ? "flex" : "hidden"} w-full shrink-0 flex-col border-l border-rule bg-paper-raised lg:flex lg:w-[340px] xl:w-[380px]`}>
         {!activeOrder ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
             <Icon name="pos" className="size-9 text-ink-faint/40" />
