@@ -612,7 +612,10 @@ function ItemEditor({
               const payload = {
                 ...form,
                 name: form.name.trim(),
-                unitCost: Math.round(Number(form.unitCost) * 100),
+                // Rupees — the API converts to paisa once (`paisa()` in
+                // src/server/coerce.ts). Converting here would multiply the
+                // stored cost by 100 again and inflate every linked dish's margin.
+                unitCost: Number(form.unitCost) || 0,
                 currentStock: Number(form.currentStock),
                 avgDailyUsage: Number(form.avgDailyUsage) || 0,
                 maxDailyUsage: Number(form.maxDailyUsage) || 0,

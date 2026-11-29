@@ -103,6 +103,35 @@ export function foodCostPercent({ price, cost }: MarginInput): number {
   return round2((cost / price) * 100);
 }
 
+/**
+ * Margin is only meaningful once a cost is known.
+ *
+ * An unlinked dish keeps `menu_items.cost = 0` because recipe costing is
+ * retired (see docs/APPROVED_REMOVALS.md): nothing has told the menu what the
+ * dish costs to make. Mathematically that is a 100% margin, but showing it as
+ * a profit figure would be a lie — it means "cost not set", not "free".
+ * Both the menu screen and the API go through here so they always agree.
+ */
+export type CostBasis = "linked" | "unset";
+
+export interface ItemCosting {
+  basis: CostBasis;
+  /** True only when a real, non-negative cost backs the margin. */
+  marginKnown: boolean;
+  marginPercent: number;
+  foodCostPercent: number;
+}
+
+export function itemCosting({ price, cost }: MarginInput, basis: CostBasis): ItemCosting {
+  const marginKnown = basis === "linked" && cost > 0;
+  return {
+    basis,
+    marginKnown,
+    marginPercent: marginKnown ? grossMarginPercent({ price, cost }) : 0,
+    foodCostPercent: marginKnown ? foodCostPercent({ price, cost }) : 0,
+  };
+}
+
 export function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }

@@ -134,6 +134,13 @@ export interface MenuItem {
   isFeatured: boolean;
   sortOrder: number;
   groups: ModifierGroup[];
+  /** Where the stored cost comes from — only a linked sellable item is live. */
+  costBasis: "linked" | "unset";
+  /**
+   * False when the dish has no live cost. Margin and food-cost percentages are
+   * then reported as 0 rather than a misleading 100%.
+   */
+  marginKnown: boolean;
   marginPercent: number;
   foodCostPercent: number;
   /** how many times this item sold in the current reporting window */

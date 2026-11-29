@@ -31,7 +31,14 @@ operations.
 
 All money is stored as integer paisa. Menu prices and modifier prices are
 snapshotted onto each order line, and the same domain pricing engine is used by
-the POS, guest cart, checkout, and reports.
+the POS, guest cart, checkout, and reports. Screens send **rupees**; the API
+applies the ×100 exactly once (`paisa()` in `src/server/coerce.ts`).
+
+A dish has no cost of its own. `menu_items.cost` is only meaningful once the
+dish is linked to a sellable stock item in **Inventory → Menu selling options**,
+which copies that item's per-piece purchase cost onto the dish. Unlinked dishes
+store a zero cost, and the Menu screen reports them as **cost not set** instead
+of printing a 100% margin — an unknown cost is not a free dish.
 
 ## Run locally
 

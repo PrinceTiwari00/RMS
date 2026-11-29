@@ -10,7 +10,7 @@ import { badRequest, notFound } from "@/server/router";
 import { audit } from "@/server/audit";
 import { stockLink, stockBalance } from "@/server/sellable-stock";
 import { allowsStockSale } from "@/domain/stock-receipt";
-import { foodCostPercent, grossMarginPercent } from "@/domain/inventory";
+import { itemCosting } from "@/domain/inventory";
 import { nowStamp } from "@/domain/time";
 import { requiresPreparationByDefault } from "@/domain/preparation";
 import type { Category, MenuItem, ModifierGroup, ModifierOption, SessionUser } from "@/types";
@@ -155,6 +155,10 @@ export function getMenu(options: { includeUnavailable?: boolean; onlyAvailable?:
       const link = stockLink(row.id);
       const balance = link ? stockBalance(link.inventory_item_id) : null;
       const stockAvailableSales = link && balance ? (allowsStockSale(balance.sale_mode, link.sale_unit) ? Math.floor(balance.available / link.units_per_sale) : 0) : null;
+      // A stored cost only means something when Inventory feeds it through a
+      // stock link. Unlinked rows may still carry a legacy archived cost, but
+      // nothing refreshes it, so its margin is not presented as live.
+      const costing = itemCosting({ price: row.price, cost: row.cost }, link ? "linked" : "unset");
       return {
         stockItemId: link?.inventory_item_id ?? null,
         stockUnitsPerSale: link?.units_per_sale ?? 1,
@@ -181,8 +185,10 @@ export function getMenu(options: { includeUnavailable?: boolean; onlyAvailable?:
         isFeatured: Boolean(row.is_featured),
         sortOrder: row.sort_order,
         groups: itemGroups,
-        marginPercent: grossMarginPercent({ price: row.price, cost: row.cost }),
-        foodCostPercent: foodCostPercent({ price: row.price, cost: row.cost }),
+        costBasis: costing.basis,
+        marginKnown: costing.marginKnown,
+        marginPercent: costing.marginPercent,
+        foodCostPercent: costing.foodCostPercent,
         unitsSold: Number(row.units_sold ?? 0),
       };
     }).filter((item) => !options.onlyAvailable || item.isAvailable);

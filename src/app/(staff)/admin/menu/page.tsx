@@ -415,8 +415,15 @@ function CategoryBlock({
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <span className="tnum text-lg font-black text-brand-700">{formatMoney(item.price)}</span>
               <span className="tnum text-xs font-semibold text-ink-faint">
-                cost {formatMoney(item.cost)} · margin {item.marginPercent.toFixed(0)}%
+                {item.marginKnown
+                  ? `cost ${formatMoney(item.cost)} · margin ${item.marginPercent.toFixed(0)}%`
+                  : "cost not set"}
               </span>
+              {!item.marginKnown && (
+                <Chip tone="warn" title="Link a sellable stock item to this dish from Inventory to give it a cost.">
+                  no cost
+                </Chip>
+              )}
               {item.groups.length > 0 && (
                 <Chip tone="info">{item.groups.length} option group{item.groups.length === 1 ? "" : "s"}</Chip>
               )}
@@ -515,7 +522,10 @@ function ItemEditor({
   const [busy, setBusy] = useState(false);
   const patch = (key: keyof typeof form, value: string | boolean) => setForm((current) => ({ ...current, [key]: value }));
 
-  const price = Math.round(Number(form.price) * 100);
+  // The API takes rupee amounts and converts to paisa exactly once
+  // (`paisa()` in src/server/coerce.ts). Sending paisa from here would multiply
+  // the price by 100 again and store a Rs 320 dish as Rs 32,000.
+  const price = Number(form.price) || 0;
 
   return (
     <Modal
@@ -622,10 +632,20 @@ function ItemEditor({
         </div>
 
         {item && (
-          <p className="rounded-lg bg-paper-sunken px-3 py-2 text-xs text-ink-faint">
-            Margin is {item.marginPercent.toFixed(0)}% and food cost {item.foodCostPercent.toFixed(0)}% at current prices —
-            linked sellable-item costs update from Inventory.
-          </p>
+          <div className="rounded-lg bg-paper-sunken px-3 py-2 text-xs text-ink-faint">
+            {item.marginKnown ? (
+              <p>
+                Cost {formatMoney(item.cost)} · margin {item.marginPercent.toFixed(0)}% · food cost{" "}
+                {item.foodCostPercent.toFixed(0)}% at current prices — linked sellable costs update from Inventory.
+              </p>
+            ) : (
+              <p>
+                <span className="font-bold text-warn">No cost yet.</span> A dish with no linked sellable item stores a
+                cost of zero, so its margin would read as a meaningless 100%. Link one from Inventory to start
+                tracking real margin.
+              </p>
+            )}
+          </div>
         )}
       </div>
     </Modal>
@@ -978,7 +998,8 @@ function ModifiersEditor({
                           () =>
                             api.post(`menu/groups/${group.id}/options`, {
                               name: optionDraft[group.id]?.name.trim(),
-                              price: Math.round(Number(optionDraft[group.id]?.price ?? 0) * 100),
+                              // Rupees — the API applies the ×100 itself.
+                              price: Number(optionDraft[group.id]?.price ?? 0) || 0,
                               isDefault: false,
                             }),
                           `${optionDraft[group.id]?.name} added`,
