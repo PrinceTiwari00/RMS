@@ -18,6 +18,7 @@ import { businessDateNow, nowStamp, shiftDate, today } from "@/domain/time";
 import { formatQuantity } from "@/domain/money";
 import { allowsStockSale, stockReceipt, type StockSaleMode } from "@/domain/stock-receipt";
 import { can } from "@/domain/permissions";
+import { nextSku } from "@/domain/sku";
 import { orderRequest } from "@/server/order-requests";
 import type { WasteCursor, WasteSectionData } from "@/types/waste";
 import type { CountRecord, InventoryItem, SessionUser, WasteEntry } from "@/types";
@@ -148,14 +149,21 @@ export interface InventoryInput {
   isActive?: boolean;
 }
 
+/** Every stored code, normalized the same way the uniqueness triggers compare. */
+function takenSkus(): string[] {
+  return all<{ sku: string }>("SELECT sku FROM inventory_items").map((row) => row.sku);
+}
+
 export function createInventoryItem(input: { name?: unknown; sku?: unknown }, actor: SessionUser | null): InventoryItem {
   const name = typeof input.name === "string" ? input.name.trim() : "";
-  const sku = typeof input.sku === "string" ? input.sku.trim().toUpperCase() : "";
+  const typed = typeof input.sku === "string" ? input.sku.trim().toUpperCase() : "";
   if (!name) throw badRequest("Item Name is required");
-  if (!sku) throw badRequest("SKU / Item Code is required");
   const id = uuid();
   return tx(() => {
-    if (get("SELECT id FROM inventory_items WHERE upper(trim(sku))=?", sku)) {
+    // A blank or absent code is normal: the Add Item dialog lets people type one
+    // or take the generated suggestion. Only an explicit duplicate is an error.
+    const sku = typed || nextSku(name, takenSkus());
+    if (typed && get("SELECT id FROM inventory_items WHERE upper(trim(sku))=?", typed)) {
       throw conflict("SKU / Item Code already exists");
     }
     run(
@@ -166,6 +174,11 @@ export function createInventoryItem(input: { name?: unknown; sku?: unknown }, ac
     audit(actor, "inventory.create", "inventory_item", id, name);
     return getInventoryItem(id)!;
   });
+}
+
+/** The code the server would assign to a new item with this name. */
+export function suggestInventorySku(name: string): string {
+  return nextSku(String(name ?? "").trim(), takenSkus());
 }
 
 /** Save sale configuration and an additive receipt as one audited transaction. */

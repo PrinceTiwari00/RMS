@@ -21,7 +21,14 @@ describe("minimal Reconcile Day screen",()=>{
     for(const text of["Cash","Bank / Online","Add Income","Add Expense","Final Reconciliation","Customer order income","Additional income","Expected balance","Actual closing Bank / Online balance","Generate Z Report"])expect(html).toContain(text);
     expect((html.match(/aria-label="Rs /g)??[])).toHaveLength(9);
     expect(html).not.toContain("expectedCount");expect(html).not.toMatch(/<svg|<canvas|Executive|Product Mix|Recipe|Supplier|Purchase order|Open Day Book/);
-    expect(html).toContain('value=""');expect(html).toContain("Enter every denomination count");
+    expect(html).toContain("Every denomination starts at 0");
+  });
+  it("starts every denomination and the bank balance at zero so nothing reads as blank",()=>{
+    const report=JSON.parse(JSON.stringify(reconciliationReport(date)));
+    const html=renderToStaticMarkup(React.createElement(ReconcileView,{report,currentDate:"2026-11-28",onReport:()=>{},onReload:()=>{}}));
+    // Nine denomination inputs plus the bank field, all pre-filled rather than empty.
+    expect((html.match(/aria-label="Rs [^"]* count"[^>]*placeholder="0" value="0"/g)??[])).toHaveLength(9);
+    expect(html).toContain('value="0.00"');
   });
   it("renders persisted real transaction descriptions, method separation, counters and variances",()=>{
     addReconcileEntry(date,{kind:"income",method:"cash",amount:"200",description:"Additional catering receipt",requestId:uuid()},admin);

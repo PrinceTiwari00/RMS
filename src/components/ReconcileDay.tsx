@@ -14,8 +14,16 @@ import type { ReconcileBalance, ReconcileResponse, ReconciliationReport } from "
 interface Draft { counts: Record<string,string>; bankActual: string; notes: string }
 interface Mutation { report: ReconciliationReport; serverTime: number }
 const rupees = (value: number | null) => value === null ? "" : moneyRupees(value);
+/** A denomination the counter has not touched yet counts as zero, per the form. */
+const shownCount = (value: string | undefined) => value === undefined || value === "" ? "0" : value;
+/** ...and zero is what gets sent: a blank row would otherwise stay unconfirmed. */
+const sentCount = (report: ReconciliationReport,rowLabel: string,value: string | undefined) => {
+  // A closed day renders its saved figures, not the draft, so never overwrite them.
+  if (report.status === "closed") return value ?? "";
+  return value === undefined || value.trim() === "" ? "0" : value;
+};
 function fromReport(report: ReconciliationReport): Draft { return {counts:Object.fromEntries(report.counts.map(row=>[row.label,row.counted===null?"":String(row.counted)])),bankActual:rupees(report.bank?.actual??null),notes:report.notes}; }
-function payload(report: ReconciliationReport,draft:Draft) { return {date:report.date,counts:report.counts.map(row=>({denomination:row.label,counted:draft.counts[row.label]??""})),bankActual:draft.bankActual,notes:draft.notes}; }
+function payload(report: ReconciliationReport,draft:Draft) { return {date:report.date,counts:report.counts.map(row=>({denomination:row.label,counted:sentCount(report,row.label,draft.counts[row.label])})),bankActual:draft.bankActual,notes:draft.notes}; }
 const blank = (value:number|null|undefined) => value===null||value===undefined ? "—" : formatMoney(value);
 
 export default function ReconcileDay() {
@@ -80,12 +88,14 @@ export function ReconcileView({report,currentDate,onReport,onReload,onSelectDate
   function edit(next:Partial<Draft>){setDraft(previous=>({...previous,...next}));setSaveError(null);}
   const physical=closed?report.cash.actual:parsed.data?.counts.every(row=>row.counted!==null)?parsed.data.physicalCash:null;
   const actualBank=closed?report.bank?.actual??null:parsed.data?.bankActual??null;
+  // Zeros on screen are a starting point, not a count. The cash variance stays
+  // unconfirmed until the operator has entered a real drawer figure.
   const cash={...report.cash,actual:physical,variance:physical===null?null:physical-report.cash.expected};
   const bank=report.bank?{...report.bank,actual:actualBank,variance:actualBank===null?null:actualBank-report.bank.expected}:null;
   async function beginReview(){
     if(actionRunning.current||savingRef.current)return;
     setActionError(null);
-    if(parsed.error||!parsed.data?.complete){setActionError(parsed.error||"Enter every denomination count, including zero, and the actual Bank / Online balance before reviewing.");return;}
+    if(parsed.error||!parsed.data?.complete){setActionError(parsed.error||"Enter the actual Bank / Online balance before reviewing.");return;}
     if(blocked){setActionError(report.earlierOpenDay?`Close ${report.earlierOpenDay} first. Its actual balances must carry forward before this day can close.`:"Settle open tickets, resolve pending payments and review unclassified transactions before closing.");return;}
     actionRunning.current=true;setReviewing(true);
     try{
@@ -103,14 +113,14 @@ export function ReconcileView({report,currentDate,onReport,onReload,onSelectDate
     <div className="grid items-start gap-5 xl:grid-cols-2">
       <FinancialSection title="Cash" balance={cash} editable={writable} onEntry={kind=>setEntry({kind,method:"cash"})} onVoid={setVoiding}>
         <h3 className="mt-5 border-t border-rule pt-4 text-base font-bold">Cash drawer count</h3>
-        <p className="mt-1 text-xs text-ink-soft">Count the notes and coins physically in the drawer. Enter 0 for denominations you do not have.</p>
+        <p className="mt-1 text-xs text-ink-soft">Count the notes and coins physically in the drawer. Every denomination starts at 0; change only the ones you have.</p>
         <div className="mt-3 space-y-2">{report.counts.map(row=><div key={row.label} className="grid grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,1fr)] items-center gap-2 text-sm sm:grid-cols-[1fr_6rem_1fr] sm:gap-3">
-          <label htmlFor={`cash-${row.value}`} className="font-semibold">{row.label}</label><input id={`cash-${row.value}`} aria-label={`${row.label} count`} className="field tnum text-right" type="number" min="0" step="1" inputMode="numeric" placeholder="0" value={closed?row.counted??"":draft.counts[row.label]??""} disabled={fieldDisabled} onChange={event=>edit({counts:{...draft.counts,[row.label]:event.target.value}})} />
+          <label htmlFor={`cash-${row.value}`} className="font-semibold">{row.label}</label><input id={`cash-${row.value}`} aria-label={`${row.label} count`} className="field tnum text-right" type="number" min="0" step="1" inputMode="numeric" placeholder="0" value={closed?row.counted??"":shownCount(draft.counts[row.label])} disabled={fieldDisabled} onFocus={event=>{if(shownCount(draft.counts[row.label])==="0")event.currentTarget.select();}} onChange={event=>edit({counts:{...draft.counts,[row.label]:event.target.value}})} />
           <span className="tnum text-right text-ink-soft">{blank(closed?row.subtotal:parsed.data?.counts.find(count=>count.label===row.label)?.subtotal??null)}</span>
         </div>)}</div><Variance method="cash" balance={cash} />
       </FinancialSection>
       <FinancialSection title="Bank / Online" balance={bank} editable={writable} onEntry={kind=>setEntry({kind,method:"bank"})} onVoid={setVoiding}>
-        {bank&&<div className="mt-5 border-t border-rule pt-4"><Field label="Actual closing Bank / Online balance">{closed?<p className="text-lg font-bold">{blank(bank.actual)}</p>:<TextInput value={draft.bankActual} onChange={value=>edit({bankActual:value})} disabled={fieldDisabled} inputMode="decimal" placeholder="Enter the confirmed bank balance" />}</Field><Variance method="bank" balance={bank} /></div>}
+        {bank&&<div className="mt-5 border-t border-rule pt-4"><Field label="Actual closing Bank / Online balance">{closed?<p className="text-lg font-bold">{blank(bank.actual)}</p>:<TextInput value={draft.bankActual===""?"0.00":draft.bankActual} onChange={value=>edit({bankActual:value})} disabled={fieldDisabled} inputMode="decimal" placeholder="0.00" />}</Field><Variance method="bank" balance={bank} /></div>}
       </FinancialSection>
     </div>
     {report.unclassified.length>0&&<section className="rounded-lg border border-late p-4"><h2 className="font-bold text-late">Transactions needing payment-method review</h2>{report.unclassified.map(row=><p key={row.id} className="mt-2 text-sm">{row.voucher} · {row.description} · {formatMoney(row.amount)} · {row.method}{writable&&row.source==="manual"&&<Button variant="ghost" size="sm" onClick={()=>setVoiding(row)}>Void entry</Button>}</p>)}</section>}
@@ -121,7 +131,7 @@ export function ReconcileView({report,currentDate,onReport,onReload,onSelectDate
         {parsed.error&&<p role="alert" className="text-sm text-late">{parsed.error}</p>}{saveError&&<p role="alert" className="text-sm text-late">{saveError}</p>}
         {actionError&&<p role="alert" className="text-sm text-late">{actionError}</p>}
         {conflict?<Button variant="soft" onClick={()=>void loadSaved()}>Load saved counts</Button>:saveError?<Button variant="soft" onClick={()=>setSaveError(null)}>Retry saving count</Button>:<p role="status" className="text-xs text-ink-faint">{saving||dirty?"Saving count progress…":writable?"Count progress saved":"Confirm opening balances to begin"}</p>}
-        {!parsed.data?.complete&&writable&&<p className="text-sm text-ink-soft">Enter every denomination count, including zero, and the actual Bank / Online balance.</p>}
+        {!parsed.data?.complete&&writable&&<p className="text-sm text-ink-soft">Confirm the actual Bank / Online balance; missing denominations count as zero.</p>}
         {report.openOrders>0&&<p className="text-sm text-late">{report.openOrders} ticket(s) still open for this day.</p>}{report.pendingPayments>0&&<p className="text-sm text-late">Resolve {report.pendingPayments} pending or stored payment(s) before closing.</p>}{report.earlierOpenDay&&<p className="text-sm text-late">Close {report.earlierOpenDay} first to carry its balances forward.</p>}
         {report.earlierOpenDay&&onSelectDate&&<Button variant="soft" onClick={()=>onSelectDate(report.earlierOpenDay!)}>Reconcile {report.earlierOpenDay} first</Button>}
         <Button variant="primary" disabled={!writable||saving||conflict||reviewing} onClick={()=>void beginReview()}>{reviewing?"Preparing review…":saving?"Saving count…":"Review & Close Day / Generate Z Report"}</Button>

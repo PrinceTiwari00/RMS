@@ -34,23 +34,34 @@ describe("minimal stock item creation", () => {
     [{ sku: "A" }, "Item Name is required"],
     [{ name: " \t\n ", sku: "A" }, "Item Name is required"],
     [{ name: 123, sku: "A" }, "Item Name is required"],
-    [{ name: "Water" }, "SKU / Item Code is required"],
-    [{ name: "Water", sku: " \t\n " }, "SKU / Item Code is required"],
-    [{ name: "Water", sku: null }, "SKU / Item Code is required"],
-    [{ name: "Water", sku: 123 }, "SKU / Item Code is required"],
   ])("rejects empty or invalid input without inserting anything: %j", (input, message) => {
     const count = scalar("SELECT COUNT(*) FROM inventory_items");
     expect(() => createInventoryItem(input, admin)).toThrow(message);
     expect(scalar("SELECT COUNT(*) FROM inventory_items")).toBe(count);
   });
 
+  it("generates a readable code when none is supplied", () => {
+    const water = createInventoryItem({ name: "  Sparkling Water 750ml  " }, admin);
+    expect(water.sku).toBe("SPARKLING-001");
+    // The same leading word gets the next free number rather than colliding.
+    expect(createInventoryItem({ name: "Sparkling Water 1L", sku: "" }, admin).sku).toBe("SPARKLING-002");
+    expect(createInventoryItem({ name: "Sparkling Water 2L", sku: "   " }, admin).sku).toBe("SPARKLING-003");
+    // A caller that supplies a code still gets exactly that code.
+    expect(createInventoryItem({ name: "Hand coded", sku: " my-code " }, admin).sku).toBe("MY-CODE");
+    // Otherwise unusable names still get a short alphanumeric code of their own.
+    expect(createInventoryItem({ name: "🍜 500ml" }, admin).sku).toBe("500ML-001");
+    expect(createInventoryItem({ name: "🍜" }, admin).sku).toBe("ITEM-001");
+  });
+
   it("rejects duplicate and repeated submissions including case and surrounding whitespace", () => {
     const before = scalar("SELECT COUNT(*) FROM inventory_items");
+    const audits = scalar("SELECT COUNT(*) FROM audit_log WHERE action='inventory.create'");
     for (const sku of ["WATER-001", "water-001", " WATER-001 "]) {
       expect(() => createInventoryItem({ name: "Another name", sku }, admin)).toThrow("SKU / Item Code already exists");
     }
     expect(scalar("SELECT COUNT(*) FROM inventory_items")).toBe(before);
-    expect(scalar("SELECT COUNT(*) FROM audit_log WHERE action='inventory.create'")).toBe(1);
+    // A rejected duplicate must not leave an audit trail behind.
+    expect(scalar("SELECT COUNT(*) FROM audit_log WHERE action='inventory.create'")).toBe(audits);
   });
 
   it("enforces uniqueness in SQLite as well as the service", () => {
@@ -107,6 +118,7 @@ describe("minimal stock item creation", () => {
   it("leaves the database consistent after validation and duplicate failures", () => {
     const persisted = new DatabaseSync(databasePath, { readOnly: true });
     expect(persisted.prepare("SELECT current_stock,created_at FROM inventory_items WHERE sku='API-ITEM'").get()).toMatchObject({ current_stock: 0, created_at: expect.any(String) });
+    expect(persisted.prepare("SELECT COUNT(*) n FROM inventory_items WHERE trim(sku)=''").get()).toMatchObject({ n: 0 });
     expect(persisted.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
     expect(persisted.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     persisted.close();

@@ -50,12 +50,19 @@ export function reconciliationReport(date: string): ReconciliationReport {
     const frozen = frozenRow(date);
     if (frozen) { const payload=JSON.parse(frozen.payload) as ZReport; return payload.reconciliation ?? legacyReport(date,payload); }
     const day=businessDayRow(date), opening=day?{cash:day.opening_float,bank:day.opening_bank,source:day.opening_source_report_id,confirmed:Boolean(day.opening_confirmed)}:proposedOpening(date);
-    const draft=validate(()=>readReconcileDraft(day?.reconcile_draft?JSON.parse(day.reconcile_draft):{counts:[],bankActual:null}));
+    // The screen treats a blank denomination as zero. Reflect that here so the
+    // report's physical cash and variance match what the counter sees while
+    // typing, and never show "not confirmed" for a figure the form implies.
+    const stored=day?.reconcile_draft?JSON.parse(day.reconcile_draft):{counts:[],bankActual:null};
+    const draft=validate(()=>readReconcileDraft({...stored,counts:(stored.counts??[]).map((row:{denomination?:unknown;counted?:unknown})=>({denomination:row.denomination,counted:row.counted===null||row.counted===undefined||row.counted===""?0:row.counted}))}));
     const entries=dayBookReport(date).entries.map(entry=>({...entry,method:normalizedMethod(entry.method)??entry.method})).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id));
     const openOrders=Number(get<{n:number}>("SELECT COUNT(*) n FROM orders WHERE status IN ('open','sent') AND business_date=?",date)?.n??0);
     const pendingPayments=Number(get<{n:number}>("SELECT COUNT(*) n FROM payments p LEFT JOIN orders o ON o.id=p.order_id WHERE COALESCE(p.business_date,o.business_date,substr(p.created_at,1,10))=? AND p.status IN ('stored','authorized','pending')",date)?.n??0);
     const report: ReconciliationReport={version:1,legacy:false,date,status:!day?"not_opened":"open",openingConfirmed:opening.confirmed,openingSource:opening.source,
-      cash:section(opening.cash,entries.filter(row=>row.method==="cash"),draft.counts.every(row=>row.counted!==null)?draft.physicalCash:null),
+      // Rows showing 0 are a starting point, not a count. Until something has
+      // actually been entered (or the day is closed) cash stays unconfirmed, so
+      // the screen cannot report a full-till cash shortage.
+      cash:section(opening.cash,entries.filter(row=>row.method==="cash"),day?.reconcile_draft&&draft.counts.some(row=>(row.counted??0)>0)?draft.physicalCash:null),
       bank:section(opening.bank,entries.filter(row=>row.method==="bank"),draft.bankActual),counts:draft.counts,draftRevision:day?.reconcile_revision??0,notes:draft.notes,reviewToken:"",openOrders,pendingPayments,
       earlierOpenDay:get<{business_date:string}>(`SELECT business_date FROM business_days d WHERE status='open' AND business_date < ?
         AND business_date > COALESCE((SELECT MAX(business_date) FROM z_reports WHERE business_date < ?),'0000-00-00')

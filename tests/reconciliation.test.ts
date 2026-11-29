@@ -44,7 +44,19 @@ async function request(url:string,body?:Record<string,unknown>,user:SessionUser|
 
 describe("Reconcile Day financial workflow",()=>{
   it("views an unopened date without creating a day or fabricating cash counts",()=>{
-    const report=reconciliationReport(date);expect(report.status).toBe("not_opened");expect(report.cash.actual).toBeNull();expect(report.counts.every(row=>row.counted===null)).toBe(true);expect(scalar("SELECT COUNT(*) FROM business_days")).toBe(0);
+    const report=reconciliationReport(date);expect(report.status).toBe("not_opened");
+    // Counts display as zero (the form starts there) but the drawer figure is
+    // only confirmed once the day is opened and the bank balance entered.
+    expect(report.counts.every(row=>row.counted===0)).toBe(true);expect(report.cash.actual).toBeNull();expect(report.bank?.actual).toBeNull();expect(scalar("SELECT COUNT(*) FROM business_days")).toBe(0);
+  });
+  it("does not report a cash shortage while every row still shows the zero default",()=>{
+    open();
+    // Nothing typed yet: zeros on screen must not become an actual count.
+    expect(reconciliationReport(date).cash.actual).toBeNull();
+    expect(reconciliationReport(date).cash.variance).toBeNull();
+    // Once any denomination is entered, the blank rows are genuine zeros.
+    saveReconcileDraft(date,{counts:[{denomination:"Rs 100",counted:4}],bankActual:""},reconciliationReport(date).draftRevision,admin);
+    expect(reconciliationReport(date).cash.actual).toBe(40000);
   });
   it("opens initial balances once and prevents resetting confirmed openings",()=>{
     expect(open().cash.opening).toBe(100000);expect(open().bank?.opening).toBe(200000);
@@ -84,11 +96,21 @@ describe("Reconcile Day financial workflow",()=>{
   });
   it.each([-1,0.5,NaN,Infinity,true,Number.MAX_SAFE_INTEGER])("rejects invalid cash denomination count %s",counted=>{expect(()=>readReconcileDraft({counts:[{denomination:"Rs 1,000",counted}]})).toThrow();});
   it("rejects duplicate/unknown denominations and incomplete final counts",()=>{
-    expect(()=>readReconcileDraft({counts:[{denomination:"Rs 3",counted:1}]})).toThrow(/Unknown/);expect(()=>readReconcileDraft({counts:[{denomination:"Rs 1,000",counted:1},{denomination:"Rs 1,000",counted:1}]})).toThrow(/duplicate/);expect(()=>readReconcileDraft({counts:[],bankActual:"0"},true)).toThrow(/every denomination/);
+    expect(()=>readReconcileDraft({counts:[{denomination:"Rs 3",counted:1}]})).toThrow(/Unknown/);expect(()=>readReconcileDraft({counts:[{denomination:"Rs 1,000",counted:1},{denomination:"Rs 1,000",counted:1}]})).toThrow(/duplicate/);
+    // Denominations left out are zero counts, but the bank balance is still
+    // something only the counter can confirm.
+    expect(readReconcileDraft({counts:[],bankActual:"0"},true)).toMatchObject({complete:true,physicalCash:0});
+    expect(()=>readReconcileDraft({counts:[],bankActual:""},true)).toThrow(/Bank/);
     expect(reconcileAmount("-100.25","Bank",true)).toBe(-10025);expect(()=>reconcileAmount("-1","Cash")).toThrow();
   });
   it("saves partial count progress and bank balance permanently and detects conflicting counters",()=>{
-    open();const first=saveReconcileDraft(date,{counts:[{denomination:"Rs 1,000",counted:2}],bankActual:"500.25",notes:"Counter one"},0,admin);expect(first.draftRevision).toBe(1);expect(first.cash.actual).toBeNull();expect(first.bank?.actual).toBe(50025);expect(reconciliationReport(date)).toEqual(first);expect(()=>saveReconcileDraft(date,{counts:[]},0,admin)).toThrow(/another screen/);
+    open();const first=saveReconcileDraft(date,{counts:[{denomination:"Rs 1,000",counted:2}],bankActual:"500.25",notes:"Counter one"},0,admin);expect(first.draftRevision).toBe(1);
+    // A denomination left blank counts as zero, so two Rs 1,000 notes read as
+    // Rs 2,000 rather than as an unconfirmed count.
+    expect(first.counts.find(row=>row.label==="Rs 1,000")?.counted).toBe(2);
+    expect(first.counts.filter(row=>row.label!=="Rs 1,000").every(row=>row.counted===0)).toBe(true);
+    expect(first.cash.actual).toBe(200000);
+    expect(first.bank?.actual).toBe(50025);expect(reconciliationReport(date)).toEqual(first);expect(()=>saveReconcileDraft(date,{counts:[]},0,admin)).toThrow(/another screen/);
   });
   it("calculates variances without altering expected balances",()=>{
     flow();const prepared=closing(date,164000,"2800"),review=reviewReconciliation(date,prepared,admin);expect(review.cash).toMatchObject({expected:165000,actual:164000,variance:-1000});expect(review.bank).toMatchObject({expected:285000,actual:280000,variance:-5000});expect(reconciliationReport(date).cash.expected).toBe(165000);

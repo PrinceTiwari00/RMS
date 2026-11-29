@@ -10,6 +10,7 @@ import { api, errorMessage, qs } from "@/lib/api";
 import { usePoll, useStore } from "@/lib/store";
 import { Button, Card, Chip, Empty, Field, Icon, Meter, Modal, TextInput, Toggle, toast } from "@/components/ui";
 import { formatMoney, formatMoneyShort, formatQuantity } from "@/domain/money";
+import { nextSku } from "@/domain/sku";
 import { formatDay } from "@/domain/time";
 import type { InventoryItem } from "@/types";
 
@@ -313,6 +314,7 @@ export default function InventoryPage() {
 
       {adding && (
         <AddItemModal
+          existingSkus={items.map((item) => item.sku)}
           onClose={() => setAdding(false)}
           onSaved={async () => {
             setAdding(false);
@@ -504,27 +506,58 @@ function Mini({ label, value }: { label: string; value: string }) {
   );
 }
 
-function AddItemModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => Promise<void> }) {
+/**
+ * Add Item. The item code is generated from the name (`MINERAL-001`) so nobody
+ * has to invent one, but it stays visible and editable: a shop that already has
+ * its own codes can simply type over the suggestion.
+ */
+export function AddItemModal({ existingSkus, onClose, onSaved }: { existingSkus: string[]; onClose: () => void; onSaved: () => Promise<void> }) {
   const [name, setName] = useState("");
   const [sku, setSku] = useState("");
+  // Until the operator edits the code it keeps following the name.
+  const [codeTouched, setCodeTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<{ name?: string; sku?: string; save?: string }>({});
   const submitting = useRef(false);
   const close = () => { if (!submitting.current) onClose(); };
 
+  const suggestion = useMemo(() => nextSku(name.trim() || "item", existingSkus), [name, existingSkus]);
+  const code = codeTouched ? sku : suggestion;
+
+  function changeName(value: string) {
+    setName(value);
+    if (!codeTouched) setSku(nextSku(value.trim() || "item", existingSkus));
+    setErrors((current) => ({ ...current, name: undefined, save: undefined }));
+  }
+
+  function changeSku(value: string) {
+    setCodeTouched(true);
+    setSku(value);
+    setErrors((current) => ({ ...current, sku: undefined, save: undefined }));
+  }
+
+  function regenerate() {
+    setCodeTouched(false);
+    setSku(nextSku(name.trim() || "item", existingSkus));
+    setErrors((current) => ({ ...current, sku: undefined, save: undefined }));
+  }
+
   async function save() {
     if (submitting.current) return;
-    const validation = {
-      name: name.trim() ? undefined : "Item Name is required",
-      sku: sku.trim() ? undefined : "SKU / Item Code is required",
-    };
-    setErrors(validation);
-    if (validation.name || validation.sku) return;
+    if (!name.trim()) {
+      setErrors({ name: "Item Name is required" });
+      return;
+    }
+    if (!code.trim()) {
+      setErrors({ sku: "SKU / Item Code is required" });
+      return;
+    }
     submitting.current = true;
     setBusy(true);
     try {
-      const item = await api.post<InventoryItem>("inventory/items", { name: name.trim(), sku: sku.trim() });
-      toast(`${item.name} added`, "ok");
+      // The server validates uniqueness and generates the code if this is blank.
+      const item = await api.post<InventoryItem>("inventory/items", { name: name.trim(), sku: code.trim() });
+      toast(`${item.name} added as ${item.sku}`, "ok");
       await onSaved();
     } catch (error) {
       setErrors({ save: errorMessage(error) });
@@ -540,13 +573,19 @@ function AddItemModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =
         <Field label="Item Name">
           <input className="field" name="name" value={name} required autoFocus disabled={busy}
             aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "add-item-name-error" : undefined}
-            onChange={(event) => { setName(event.target.value); setErrors((current) => ({ ...current, name: undefined, save: undefined })); }} />
+            onChange={(event) => changeName(event.target.value)} />
           {errors.name && <span id="add-item-name-error" className="mt-1 block text-xs text-late">{errors.name}</span>}
         </Field>
-        <Field label="SKU / Item Code">
-          <input className="field" name="sku" value={sku} required disabled={busy} autoCapitalize="characters" spellCheck={false}
-            aria-invalid={Boolean(errors.sku)} aria-describedby={errors.sku ? "add-item-sku-error" : undefined}
-            onChange={(event) => { setSku(event.target.value); setErrors((current) => ({ ...current, sku: undefined, save: undefined })); }} />
+        <Field label="SKU / Item Code" hint={codeTouched ? "Custom code — uniqueness is checked when you save." : "Generated from the item name. Edit it to use your own code."}>
+          <div className="flex gap-2">
+            <input className="field tnum" name="sku" value={code} required disabled={busy} autoCapitalize="characters" spellCheck={false}
+              aria-invalid={Boolean(errors.sku)} aria-describedby={errors.sku ? "add-item-sku-error" : undefined}
+              onChange={(event) => changeSku(event.target.value)} />
+            <Button variant="ghost" type="button" size="sm" onClick={regenerate} disabled={busy} title="Generate a new code from the item name">
+              <Icon name="refresh" className="size-4" />
+              <span className="sr-only">Generate code</span>
+            </Button>
+          </div>
           {errors.sku && <span id="add-item-sku-error" className="mt-1 block text-xs text-late">{errors.sku}</span>}
         </Field>
         {errors.save && <p role="alert" className="text-sm text-late">{errors.save}</p>}
@@ -647,7 +686,7 @@ function ItemEditor({
             <TextInput value={form.name} onChange={(value) => patch("name", value)} placeholder="e.g. Mineral water 1L bottle" autoFocus />
           </Field>
           <Field label="SKU">
-            <TextInput value={form.sku} onChange={(value) => patch("sku", value)} placeholder="Auto-generated if blank" />
+            <TextInput value={form.sku} onChange={(value) => patch("sku", value)} placeholder="e.g. MINERAL-001" />
           </Field>
           <Field label="Category">
             <input

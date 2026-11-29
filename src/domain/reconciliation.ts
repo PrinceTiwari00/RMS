@@ -24,10 +24,28 @@ export function reconcileAmount(value: unknown, label: string, signed = false): 
   const negative = text.startsWith("-"), [whole, fraction = ""] = text.replace(/^-/, "").split(".");
   return safeMoney(Number((BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"))) * (negative ? -1n : 1n)));
 }
+/**
+ * Fill in any denomination the client did not send.
+ *
+ * The screen starts every row at zero, so a row it never mentions is a zero
+ * count, not a missing one. Accepting that here keeps the API and the form in
+ * agreement and stops "you left Rs 500 blank" errors for a drawer with no
+ * Rs 500 notes. Unknown labels are still rejected below.
+ */
+export function withDefaultDenominations(counts: readonly { denomination?: unknown; counted?: unknown }[]): { denomination: unknown; counted: unknown }[] {
+  const rows = [...counts] as { denomination: unknown; counted: unknown }[];
+  for (const denomination of CASH_DENOMINATIONS) {
+    if (!rows.some((row) => row && typeof row === "object" && row.denomination === denomination.label)) {
+      rows.push({ denomination: denomination.label, counted: 0 });
+    }
+  }
+  return rows;
+}
+
 export function readReconcileDraft(input: ReconcileDraft, complete = false) {
   if (!Array.isArray(input.counts)) throw new Error("Enter the cash denomination counts");
   const provided = new Map<string, number | null>();
-  for (const entry of input.counts) {
+  for (const entry of withDefaultDenominations(input.counts)) {
     if (!entry || typeof entry !== "object") throw new Error("Invalid denomination count");
     const row = entry as Record<string, unknown>, label = String(row.denomination ?? "");
     if (!CASH_DENOMINATIONS.some(value => value.label === label) || provided.has(label)) throw new Error("Unknown or duplicate cash denomination");
@@ -40,8 +58,7 @@ export function readReconcileDraft(input: ReconcileDraft, complete = false) {
     provided.set(label, counted);
   }
   const counts: ReconcileCount[] = CASH_DENOMINATIONS.map(row => {
-    const counted = provided.get(row.label) ?? null;
-    if (complete && counted === null) throw new Error("Enter a count for every denomination, including zero where none are present");
+    const counted = provided.get(row.label) ?? 0;
     return { ...row, counted, subtotal: safeMoney((counted ?? 0) * row.value) };
   });
   const physicalCash = safeMoney(counts.reduce((sum, row) => safeMoney(sum + row.subtotal), 0));
