@@ -364,7 +364,8 @@ export function submitGuestOrder(
       });
       if (resolved.tableId) {
         run(
-          "UPDATE tables SET status = CASE WHEN status = 'available' THEN 'seated' ELSE status END, guests = MAX(guests, ?), seated_at = COALESCE(seated_at, ?) WHERE id = ?",
+          "UPDATE tables SET status = CASE WHEN status = 'available' THEN 'seated' ELSE status END, guests = CASE WHEN guests > ? THEN guests ELSE ? END, seated_at = COALESCE(seated_at, ?) WHERE id = ?",
+          guestCount,
           guestCount,
           nowStamp(),
           resolved.tableId,

@@ -40,18 +40,28 @@ mkdirSync(dataDir, { recursive: true });
 
 process.env.RMS_DB_PATH = dbPath;
 
-const { migrate, migrateControl, resetConnection } = await import("@/db/client");
+const { isPostgres, migrate, migrateControl, pgResetAllSchemas, resetConnection, schemaForScope } = await import("@/db/client");
 const { ensurePlatformBootstrap, DEMO_PLATFORM_EMAIL, DEMO_PLATFORM_PASSWORD } = await import("@/server/platform");
-const { ensureDemoTenant } = await import("@/server/tenant");
+const { ensureDemoTenant, tenantScope } = await import("@/server/tenant");
 
-resetConnection();
+if (isPostgres()) {
+  pgResetAllSchemas();
+} else {
+  resetConnection();
+}
 migrateControl();
 ensurePlatformBootstrap();
 migrate();
 const tenant = ensureDemoTenant();
 
-console.log(`[rms] database reset: ${dataDir}`);
-console.log(`[rms] control plane: ${controlPath}`);
-console.log(`[rms] demo restaurant: ${tenant.name} (code ${tenant.code})`);
+if (isPostgres()) {
+  console.log("[rms] PostgreSQL schemas reset on DATABASE_URL");
+  console.log("[rms] control plane schema: rms_control");
+  console.log(`[rms] demo restaurant: ${tenant.name} (code ${tenant.code}, schema ${schemaForScope(tenantScope(tenant))})`);
+} else {
+  console.log(`[rms] database reset: ${dataDir}`);
+  console.log(`[rms] control plane: ${controlPath}`);
+  console.log(`[rms] demo restaurant: ${tenant.name} (code ${tenant.code})`);
+}
 console.log(`[rms] platform owner: ${DEMO_PLATFORM_EMAIL} / ${DEMO_PLATFORM_PASSWORD} (demo only)`);
 console.log(`[rms] staff sign in: restaurant code "${tenant.code}", manager PIN 2468`);

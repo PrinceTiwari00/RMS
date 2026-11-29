@@ -13,10 +13,10 @@ function requireAdmin(actor: SessionUser | null) {
   if (!actor || !can(actor.permissions, "admin.inventory")) throw forbidden("Inventory administrator permission is required");
   return actor;
 }
-const SELECT = `SELECT id,rowid AS sequence,inventory_item_id AS inventoryItemId,item_name AS itemName,sku,
-  previous_quantity AS previousQuantity,new_quantity AS newQuantity,difference,unit,entered_quantity AS enteredQuantity,
-  sale_unit AS saleUnit,pack_size_snapshot AS packSizeSnapshot,previous_stock AS previousStock,new_stock AS newStock,
-  reserved_pieces AS reservedPieces,reason,actor_id AS actorId,actor_name AS actorName,created_at AS createdAt,audit_id AS auditId FROM inventory_adjustments`;
+const SELECT = `SELECT id,rowid AS sequence,inventory_item_id AS "inventoryItemId",item_name AS "itemName",sku,
+  previous_quantity AS "previousQuantity",new_quantity AS "newQuantity",difference,unit,entered_quantity AS "enteredQuantity",
+  sale_unit AS "saleUnit",pack_size_snapshot AS "packSizeSnapshot",previous_stock AS "previousStock",new_stock AS "newStock",
+  reserved_pieces AS "reservedPieces",reason,actor_id AS "actorId",actor_name AS "actorName",created_at AS "createdAt",audit_id AS "auditId" FROM inventory_adjustments`;
 
 export function stockAdjustmentSection(actor: SessionUser | null, before?: AdjustmentCursor): AdjustmentSection {
   requireAdmin(actor);

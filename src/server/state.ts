@@ -52,7 +52,7 @@ export function buildMetrics(): Metrics {
 
   const waste = Number(
     get<{ total: number }>(
-      "SELECT COALESCE(SUM(quantity * ii.unit_cost), 0) AS total FROM waste_log w JOIN inventory_items ii ON ii.id = w.inventory_item_id WHERE COALESCE(w.business_date,date(w.created_at)) = ?",
+      "SELECT COALESCE(SUM(quantity * ii.unit_cost), 0) AS total FROM waste_log w JOIN inventory_items ii ON ii.id = w.inventory_item_id WHERE COALESCE(w.business_date, substr(w.created_at, 1, 10)) = ?",
       date,
     )?.total ?? 0,
   );

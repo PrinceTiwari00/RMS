@@ -23,16 +23,20 @@ const dbPath = process.env.RMS_DB_PATH ?? join(dataDir, "rms.db");
 mkdirSync(dirname(dbPath), { recursive: true });
 process.env.RMS_DB_PATH = dbPath;
 
-const { migrate, migrateControl } = await import("@/db/client");
+const { isPostgres, migrate, migrateControl, schemaForScope } = await import("@/db/client");
 const { ensurePlatformBootstrap, DEMO_PLATFORM_EMAIL, DEMO_PLATFORM_PASSWORD } = await import("@/server/platform");
-const { ensureDemoTenant } = await import("@/server/tenant");
+const { ensureDemoTenant, tenantScope } = await import("@/server/tenant");
 
 migrateControl();
 const platform = ensurePlatformBootstrap();
 migrate();
 const tenant = ensureDemoTenant();
 
-console.log(`[rms] control plane: ${process.env.RMS_CONTROL_DB_PATH ?? join(dataDir, "control.db")}`);
+console.log(
+  isPostgres()
+    ? "[rms] control plane: Neon/PostgreSQL schema rms_control"
+    : `[rms] control plane: ${process.env.RMS_CONTROL_DB_PATH ?? join(dataDir, "control.db")}`,
+);
 if (platform.created) {
   console.log(
     platform.demo
@@ -42,5 +46,9 @@ if (platform.created) {
 } else {
   console.log("[rms] platform already initialized, nothing to do");
 }
-console.log(`[rms] demo restaurant: ${tenant.name} (code ${tenant.code}) at ${tenant.dbFile}`);
+console.log(
+  isPostgres()
+    ? `[rms] demo restaurant: ${tenant.name} (code ${tenant.code}) in schema ${schemaForScope(tenantScope(tenant))}`
+    : `[rms] demo restaurant: ${tenant.name} (code ${tenant.code}) at ${tenant.dbFile}`,
+);
 console.log(`[rms] sign in at /login with restaurant code "${tenant.code}" and PIN 2468`);

@@ -1,44 +1,40 @@
-# Deploying RMS to Render
+# Deploying RMS with Neon Database & Render
 
-This repository includes a `render.yaml` Blueprint and `.node-version` (`22.22.3` for Node's built-in `node:sqlite` driver) so you can deploy RMS directly to Render as a single-instance web service.
+RMS supports **Neon PostgreSQL** natively via `DATABASE_URL` (with automatic schema initialization and per-restaurant schema isolation) and falls back to local `node:sqlite` files when `DATABASE_URL` is unset.
 
-## Option A — Production Blueprint (recommended, persistent SQLite disk)
+---
 
-Because SQLite stores all platform and restaurant databases on local disk (`RMS_DATA_DIR=/var/data`), a Render **Starter** (or higher) web service with a Persistent Disk is required to preserve data across deploys and restarts.
+## Option A — Render + Neon PostgreSQL (recommended, works on Free or Starter+)
 
-1. Push your branch/repo to GitHub.
-2. In the Render Dashboard, click **New + → Blueprint** and connect your `RMS` repository.
-3. Render automatically reads `render.yaml`:
-   - **Runtime**: Node `22.22.3` (`.node-version`)
-   - **Build Command**: `npm ci && npm run build`
-   - **Start Command**: `npm run start` (`scripts/start-standalone.mjs`, binds to `0.0.0.0` and honors Render's `PORT`)
-   - **Health Check**: `/api/health`
-   - **Persistent Disk**: `1 GB` mounted at `/var/data` (`RMS_DATA_DIR=/var/data`)
-   - **Generated Secrets**: `RMS_SECRET_KEY` and `RMS_SETUP_TOKEN`
-4. Click **Apply** to deploy.
-5. Once live, open the **Environment** tab in your Render service to copy the generated `RMS_SETUP_TOKEN`.
-6. Open `https://<your-service>.onrender.com/platform` in your browser, create the **Platform Owner** account using `RMS_SETUP_TOKEN`, and provision your restaurant (which gives you the restaurant code, `/login` link, and initial admin PIN).
-7. Remove or clear `RMS_SETUP_TOKEN` in Render's **Environment** tab after setup completes (Render will redeploy once cleanly without changing `/var/data`).
+Because all platform and restaurant data lives in Neon PostgreSQL, no Render Persistent Disk is required — your data persists across deploys, restarts, and Render Free tier spin-downs.
 
-> **Important:** Keep Render instance scaling at **1 instance** (`max: 1`, no autoscaling). SQLite supports a single writer per file on one persistent disk.
+### Step 1: Copy your Neon Pooled Connection String
+1. Open the [Neon Console](https://console.neon.tech) and create/select your project (pick a region close to your Render service).
+2. Click **Connect**, keep **Connection pooling** enabled (`-pooler`), and copy the connection string:
+   ```text
+   postgresql://<user>:<password>@<endpoint>-pooler.<region>.aws.neon.tech/<dbname>?sslmode=require
+   ```
 
-## Option B — Quick Demo Preview on Render Free Tier (ephemeral storage)
+### Step 2: Deploy on Render
+1. In the [Render Dashboard](https://dashboard.render.com), click **New + → Blueprint** and select your `RMS` GitHub repository.
+2. Render reads `render.yaml` and prompts you for **`DATABASE_URL`**:
+   - Paste your **Neon Pooled Connection String** into `DATABASE_URL`.
+   - `RMS_SECRET_KEY` and `RMS_SETUP_TOKEN` are generated automatically.
+   *(If you already created a Render Web Service earlier, open **Environment → Add Environment Variable**, set Key `DATABASE_URL` to your Neon pooled URL, and click **Save, rebuild, and deploy**.)*
+3. Click **Apply** to deploy. On first boot, RMS automatically creates all Neon schemas and tables (`rms_control` for the platform registry and `tenant_<code>` for each restaurant).
+4. Once live, open your Render service's **Environment** tab and copy the generated `RMS_SETUP_TOKEN`.
+5. Open `https://<your-service>.onrender.com/platform` in your browser, create your **Platform Owner** account using `RMS_SETUP_TOKEN`, and provision your restaurant.
+6. Clear or remove `RMS_SETUP_TOKEN` in Render's **Environment** tab after initial setup completes.
 
-If you just want to test the UI/QR workflow on Render's **Free** tier without attaching a persistent disk (data resets when the free service spins down or redeploys):
+---
 
-1. In Render Dashboard, click **New + → Web Service** (instead of Blueprint) and select your GitHub repo.
-2. Set:
-   - **Runtime**: `Node`
-   - **Build Command**: `npm ci && npm run build`
-   - **Start Command**: `npm run start`
-   - **Health Check Path**: `/api/health`
-3. Add Environment Variables:
-   - `NODE_ENV=production`
-   - `RMS_ENV=demo`
-   - `RMS_DATA_DIR=/tmp/rms-data`
-   - `NEXT_TELEMETRY_DISABLED=1`
-4. Deploy! Demo mode automatically seeds the sample restaurant `terai-kitchen` (staff PIN `2468`, platform login `owner@rms.local` / `rms-super-admin`, and guest table QR links such as `/t/t5`).
+## Option B — Render with Persistent SQLite Disk (no external database)
 
-## Option C — Docker on Render
+If you prefer not to use Neon, leave `DATABASE_URL` unset, use a Render **Starter** (or higher) plan, attach a Persistent Disk mounted at `/var/data`, set `RMS_DATA_DIR=/var/data`, and keep instance count at `1`.
 
-If you prefer Docker (`Dockerfile`), set **Environment** to `Docker`, mount a disk at `/data`, set `RMS_ENV=production`, `RMS_DATA_DIR=/data`, and generate `RMS_SECRET_KEY` and `RMS_SETUP_TOKEN`. The container automatically listens on Render's `$PORT` and checks `/api/health`.
+---
+
+## Option C — Quick Demo Mode (`RMS_ENV=demo`)
+
+To auto-seed the sample restaurant `terai-kitchen` (staff PIN `2468`, platform login `owner@rms.local` / `rms-super-admin`, guest QR `/t/t5`):
+- Set `RMS_ENV=demo` (works with either Neon `DATABASE_URL` or ephemeral `RMS_DATA_DIR=/tmp/rms-data`).

@@ -80,7 +80,12 @@ export function initializeProduction(input: ProductionSetupInput): { id: string;
       seed_version: "rms-production-v1",
     };
     for (const [key, value] of Object.entries(settings)) {
-      run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)", key, value, stamp);
+      run(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        key,
+        value,
+        stamp,
+      );
     }
     const initials = adminName
       .split(/\s+/)

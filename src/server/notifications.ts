@@ -33,7 +33,7 @@ function scope(user: SessionUser) {
 }
 export function notificationFeed(user: SessionUser): NotificationFeed {
   const { kinds, sql, cutoff } = scope(user);
-  const rows = all<NotificationRow>(`SELECT n.*, (r.notification_id IS NOT NULL) AS is_read FROM staff_notifications n
+  const rows = all<NotificationRow>(`SELECT n.*, CASE WHEN r.notification_id IS NOT NULL THEN 1 ELSE 0 END AS is_read FROM staff_notifications n
     LEFT JOIN staff_notification_reads r ON r.notification_id=n.id AND r.employee_id=? WHERE ${sql} ORDER BY n.sequence DESC LIMIT 50`, user.id, cutoff, ...kinds);
   const notifications: StaffNotification[] = rows.map(row => ({ id: row.id, sequence: row.sequence, kind: row.kind, title: row.title, message: row.message, createdAt: row.created_at, createdMs: row.created_ms, read: Boolean(row.is_read), ...notificationAction(row.kind, user.permissions, row.order_id, row.station)! }));
   const unreadCount = Number(get<{ count: number }>(`SELECT COUNT(*) AS count FROM staff_notifications n WHERE ${sql}
@@ -44,11 +44,11 @@ export function notificationFeed(user: SessionUser): NotificationFeed {
 export function readNotification(id: string, user: SessionUser) {
   const row = get<{ kind: NotificationKind }>("SELECT kind FROM staff_notifications WHERE id=?", id);
   if (!row || !notificationAction(row.kind, user.permissions)) throw notFound("Notification not found");
-  run("INSERT OR IGNORE INTO staff_notification_reads (notification_id,employee_id,read_at) VALUES (?,?,?)", id, user.id, nowStamp());
+  run("INSERT INTO staff_notification_reads (notification_id,employee_id,read_at) VALUES (?,?,?) ON CONFLICT DO NOTHING", id, user.id, nowStamp());
 }
 export function readNotificationsThrough(sequence: number, user: SessionUser) {
   if (!Number.isSafeInteger(sequence) || sequence < 0) throw badRequest("Invalid notification cursor");
   const { kinds, sql, cutoff } = scope(user);
-  run(`INSERT OR IGNORE INTO staff_notification_reads (notification_id,employee_id,read_at)
-    SELECT n.id,?,? FROM staff_notifications n WHERE ${sql} AND n.sequence<=?`, user.id, nowStamp(), cutoff, ...kinds, sequence);
+  run(`INSERT INTO staff_notification_reads (notification_id,employee_id,read_at)
+    SELECT n.id,?,? FROM staff_notifications n WHERE ${sql} AND n.sequence<=? ON CONFLICT DO NOTHING`, user.id, nowStamp(), cutoff, ...kinds, sequence);
 }

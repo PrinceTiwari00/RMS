@@ -66,7 +66,8 @@ export function requestVisit(token: string, input: { name: string; partySize: nu
     const size = access.kind === "join" ? 1 : Number(input.partySize);
     if (!Number.isInteger(size) || size < 1 || size > table.capacity) throw badRequest(`Enter a party size between 1 and ${table.capacity}`);
     const sourceHash = hash(ip);
-    const recent = get<{ count: number }>("SELECT COUNT(*) AS count FROM table_visit_requests WHERE table_id=? AND source_hash=? AND created_at>=datetime('now','-15 minutes')", table.id, sourceHash)?.count ?? 0;
+    const recentCutoff = new Date(Date.now() - 15 * 60_000).toISOString().replace("T", " ").slice(0, 19);
+    const recent = get<{ count: number }>("SELECT COUNT(*) AS count FROM table_visit_requests WHERE table_id=? AND source_hash=? AND created_at>=?", table.id, sourceHash, recentCutoff)?.count ?? 0;
     if (recent >= 8) throw tooManyRequests("Too many visit requests. Please ask a staff member for help.");
     const session = access.kind === "join" ? ensureActiveSession(table.id, resolved.token) : null;
     if (old?.status === "pending") run("UPDATE table_visit_requests SET status='expired' WHERE id=?", old.id);

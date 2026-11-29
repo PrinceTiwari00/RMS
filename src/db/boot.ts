@@ -14,7 +14,7 @@
  * The legacy single-store database is still migrated so a production install can
  * use the original `/setup` flow without any platform account.
  */
-import { db, get, controlGet, migrate, migrateControl, withTenant } from "@/db/client";
+import { db, get, controlGet, isPostgres, migrate, migrateControl, pgPing, withTenant } from "@/db/client";
 import { ensurePlatformBootstrap } from "@/server/platform";
 import { ensureDemoTenant, listTenants, tenantScope } from "@/server/tenant";
 import { isDemoMode, isProduction, validateProductionEnvironment } from "@/lib/session";
@@ -49,9 +49,10 @@ export function ensureDatabase(): void {
       throw new Error("Demo data detected. Back up this volume and provision a clean production data directory before serving clients.");
     }
   }
-  // Touch the handle so a permissions or path problem fails during boot rather
-  // than halfway through the first query.
-  db();
+  // Touch the handle so a permissions, path, or connection problem fails during
+  // boot rather than halfway through the first query.
+  if (isPostgres()) pgPing();
+  else db();
   ready = true;
   startAttendancePoller();
 }

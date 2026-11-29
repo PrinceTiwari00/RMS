@@ -390,13 +390,20 @@ export function seedAll(): void {
     seedScheduling(staff, rnd);
     seedInventoryOps(inventory, staff, rnd);
   });
-  seedHistory(rnd);
+  tx(() => {
+    seedHistory(rnd);
+  });
   configureDemoSellableStock();
 }
 
 function seedSettings(): void {
   for (const [key, value] of Object.entries(SETTINGS)) {
-    run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)", key, value, nowStamp());
+    run(
+      "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      key,
+      value,
+      nowStamp(),
+    );
   }
 }
 

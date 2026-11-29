@@ -336,7 +336,7 @@ export function tipPayoutByServer(businessDate: string): { employeeId: string; n
        LEFT JOIN employees e ON e.id = o.server_id
        LEFT JOIN payments p ON p.order_id = o.id
       WHERE o.status = 'closed' AND o.business_date = ?
-      GROUP BY o.server_id ORDER BY tips DESC`,
+      GROUP BY o.server_id, e.name ORDER BY tips DESC`,
     businessDate,
   ).map((row) => ({
     employeeId: row.employee_id ?? "",

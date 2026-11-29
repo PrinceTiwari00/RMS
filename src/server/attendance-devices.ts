@@ -66,7 +66,7 @@ export function reconcileDevicePunches(deviceId: string) {
     const first = group[0]; const last = group.at(-1)!; const date = key.split("|").at(-1)!;
     const reference = `device:${deviceId}:${key}`;
     const existing = get<{ id: string; edited: number; source: string; clock_in: string; break_minutes: number }>("SELECT * FROM time_entries WHERE source_ref=?", reference);
-    if ((existing && (existing.edited || existing.source !== "device")) || get("SELECT id FROM time_entries WHERE employee_id=? AND business_date=? AND source_ref IS NOT ?", first.employee_id, date, reference)) { review++; continue; }
+    if ((existing && (existing.edited || existing.source !== "device")) || get("SELECT id FROM time_entries WHERE employee_id=? AND business_date=? AND source_ref IS DISTINCT FROM ?", first.employee_id, date, reference)) { review++; continue; }
     const shift = (byEmployee.get(first.employee_id) ?? []).filter((row) => attendanceDate(row.starts_at) === date).sort((a, b) => b.ends_at.localeCompare(a.ends_at))[0];
     const finished = group.length > 1 && (last.kind === "out" || (shift ? shift.ends_at <= nowStamp() : date < attendanceDate(nowStamp())));
     const end = finished ? last.punched_at : null;
@@ -90,10 +90,10 @@ export function importDeviceData(deviceId: string, records: Record<string, unkno
     for (const raw of records) {
       const punch = normalizeDevicePunch(raw);
       if (!punch || !validLocalStamp(punch.stamp) || punch.stamp > nowStamp()) { invalid++; continue; }
-      run("INSERT OR IGNORE INTO attendance_device_users (device_id,user_id) VALUES (?,?)", deviceId, punch.userId);
+      run("INSERT INTO attendance_device_users (device_id,user_id) VALUES (?,?) ON CONFLICT DO NOTHING", deviceId, punch.userId);
       const employeeId = get<{ employee_id: string | null }>("SELECT employee_id FROM attendance_device_users WHERE device_id=? AND user_id=?", deviceId, punch.userId)?.employee_id ?? null;
       const eventKey = createHash("sha256").update(`${deviceId}|${punch.userId}|${punch.stamp}`).digest("hex");
-      const changed = run("INSERT OR IGNORE INTO attendance_punches (id,employee_id,device_id,device_user_id,source,kind,punched_at,event_key,received_at) VALUES (?,?,?,?, 'device',?,?,?,?)", uuid(), employeeId, deviceId, punch.userId, punch.kind, punch.stamp, eventKey, nowStamp()).changes;
+      const changed = run("INSERT INTO attendance_punches (id,employee_id,device_id,device_user_id,source,kind,punched_at,event_key,received_at) VALUES (?,?,?,?, 'device',?,?,?,?) ON CONFLICT DO NOTHING", uuid(), employeeId, deviceId, punch.userId, punch.kind, punch.stamp, eventKey, nowStamp()).changes;
       if (changed) inserted++; else duplicate++;
     }
     return { inserted, duplicate, invalid, ...reconcileDevicePunches(deviceId) };

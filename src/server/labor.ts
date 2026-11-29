@@ -180,11 +180,11 @@ export function getTimeEntries(filter: { from?: string; to?: string; employeeId?
   const clauses: string[] = [];
   const params: unknown[] = [];
   if (filter.from) {
-    clauses.push("COALESCE(t.business_date, date(t.clock_in)) >= ?");
+    clauses.push("COALESCE(t.business_date, substr(t.clock_in, 1, 10)) >= ?");
     params.push(filter.from);
   }
   if (filter.to) {
-    clauses.push("COALESCE(t.business_date, date(t.clock_in)) <= ?");
+    clauses.push("COALESCE(t.business_date, substr(t.clock_in, 1, 10)) <= ?");
     params.push(filter.to);
   }
   if (filter.employeeId) {
@@ -424,7 +424,7 @@ export function getSchedule(weekStart?: string): { weekStart: string; dates: str
   const dates = weekDates(from);
   const to = dates[dates.length - 1];
   const rows = all<ShiftRow>(
-    `${SHIFT_SELECT} WHERE date(s.starts_at) BETWEEN ? AND ? ORDER BY s.starts_at, e.name`,
+    `${SHIFT_SELECT} WHERE substr(s.starts_at, 1, 10) BETWEEN ? AND ? ORDER BY s.starts_at, e.name`,
     from,
     to,
   );
@@ -552,7 +552,7 @@ export function deleteShift(id: string, actor: SessionUser | null): void {
 export function publishWeek(weekStart: string, actor: SessionUser | null): { published: number } {
   const dates = weekDates(weekStart);
   const published = run(
-    `UPDATE shifts SET status = 'published' WHERE status = 'scheduled' AND date(starts_at) BETWEEN ? AND ?`,
+    `UPDATE shifts SET status = 'published' WHERE status = 'scheduled' AND substr(starts_at, 1, 10) BETWEEN ? AND ?`,
     dates[0],
     dates[dates.length - 1],
   ).changes;
@@ -565,7 +565,7 @@ export function copyPreviousWeek(weekStart: string, actor: SessionUser | null): 
   const dates = weekDates(weekStart);
   const previous = weekDates(shiftDate(weekStart, -7));
   const rows = all<{ employee_id: string; starts_at: string; ends_at: string; break_minutes: number; station: string }>(
-    "SELECT employee_id, starts_at, ends_at, break_minutes, station FROM shifts WHERE date(starts_at) BETWEEN ? AND ? AND status != 'cancelled'",
+    "SELECT employee_id, starts_at, ends_at, break_minutes, station FROM shifts WHERE substr(starts_at, 1, 10) BETWEEN ? AND ? AND status != 'cancelled'",
     previous[0],
     previous[6],
   );
@@ -575,7 +575,7 @@ export function copyPreviousWeek(weekStart: string, actor: SessionUser | null): 
       const targetDate = dates[previous.indexOf(row.starts_at.slice(0, 10))];
       if (!targetDate) continue;
       const exists = get<{ id: string }>(
-        "SELECT id FROM shifts WHERE employee_id = ? AND date(starts_at) = ? AND status != 'cancelled'",
+        "SELECT id FROM shifts WHERE employee_id = ? AND substr(starts_at, 1, 10) = ? AND status != 'cancelled'",
         row.employee_id,
         targetDate,
       );
@@ -693,7 +693,7 @@ export function decideSwap(swapId: string, decision: "approved" | "denied", acto
 /** Coverage check for the scheduler: hours planned vs hours actually worked. */
 export function coverageForDate(date: string) {
   const planned = all<{ starts_at: string; ends_at: string; break_minutes: number }>(
-    "SELECT starts_at, ends_at, break_minutes FROM shifts WHERE date(starts_at) = ? AND status != 'cancelled'",
+    "SELECT starts_at, ends_at, break_minutes FROM shifts WHERE substr(starts_at, 1, 10) = ? AND status != 'cancelled'",
     date,
   );
   const worked = getTimeEntries({ from: date, to: date });
