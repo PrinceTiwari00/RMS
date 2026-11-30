@@ -51,9 +51,18 @@ For a clean client/production workspace (no sample staff, sales or menu):
 npm ci
 cp .env.example .env
 # Set RMS_SECRET_KEY and RMS_SETUP_TOKEN to independently generated random values.
+openssl rand -base64 48   # RMS_SECRET_KEY
+openssl rand -base64 48   # RMS_SETUP_TOKEN (a different value)
 npm run build
 npm start
 ```
+
+Those two values are **required**. `RMS_ENV=production` is the template default,
+and a production start refuses to run while `RMS_SECRET_KEY` is blank, still the
+public development fallback, or shorter than 32 characters. It exits non-zero
+with the specific problem and the command to fix it, rather than serving pages
+that fail one by one. See
+[DEPLOYMENT.md § 5a](docs/DEPLOYMENT.md#5a-troubleshooting-rms_secret_key--startup-refusal).
 
 Open `/platform`, create the platform owner using the setup token, then create a
 **blank** restaurant and its manager PIN. Remove `RMS_SETUP_TOKEN` after setup.
