@@ -34,10 +34,13 @@ export {
   TENANT_COOKIE,
 };
 export {
+  MIN_SECRET_LENGTH,
   isDemoMode,
   isProduction,
   issueToken,
   newCsrfToken,
+  productionSecretGuidance,
+  productionSecretProblem,
   secret,
   validateProductionEnvironment,
   verifyToken,

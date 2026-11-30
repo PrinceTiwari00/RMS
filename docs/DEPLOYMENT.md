@@ -173,6 +173,40 @@ are backward-compatible. Restore the matching database backup when necessary.
 Deploy updates during a planned service window; a single container has a short
 restart interruption.
 
+## 5a. Troubleshooting: RMS_SECRET_KEY / startup refusal
+
+`RMS_SECRET_KEY must be a stable random value of at least 32 characters in
+production` (or the page "RMS is not ready to serve this page") means the
+process is running with `RMS_ENV=production` (or `NODE_ENV=production`) but has
+no usable signing key. RMS refuses to boot instead of issuing sessions with the
+public development fallback.
+
+The most common cause is copying `.env.example` to `.env` without filling the
+value in: the template ships `RMS_SECRET_KEY=` blank on purpose, so an empty
+value can never be mistaken for a configured one.
+
+```bash
+openssl rand -base64 48                  # copy the output
+# then set it, and keep it stable:
+#   .env            RMS_SECRET_KEY=<value>
+#   compose.yml     read from the same .env (already wired)
+#   systemd         EnvironmentFile=/secure/path/rms.env
+#   Render          keep generateValue: true, or paste into Environment
+sudo docker compose up -d --force-recreate
+sudo docker compose logs --tail=40 rms   # the boot log names the exact problem
+```
+
+The startup error states which case applies — **empty**, **still the development
+fallback**, or **shorter than 32 characters** — so fix that case only. Do not
+"work around" the check by disabling it or by committing a key. Rotating the key
+deliberately is fine, but it signs every staff and platform user out and makes
+stored attendance-device keys undecryptable; re-enter those device keys after a
+rotation. Never reuse the key across two deployments.
+
+If the process exits immediately with this message, the deploy platform will
+usually retry it. Keep the service stopped until the variable is set, otherwise
+the retries only fill the log.
+
 ## 6. Consistent backups and restore
 
 `scripts/backup-sqlite.ts` snapshots **every** database — `control.db`, the legacy

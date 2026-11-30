@@ -22,18 +22,51 @@ export interface VerifiedToken {
   iat: number;
 }
 
+/** Minimum length for a production signing/session key. */
+export const MIN_SECRET_LENGTH = 32;
+
+/**
+ * Why the configured production key is unusable, or null when it is fine.
+ *
+ * The distinction matters for the operator: an *unset* key almost always means
+ * `.env.example` was copied without filling the value in, while a *short* or
+ * *development* key means the wrong value was pasted. Both fail closed, but the
+ * startup message and the configuration screen must say which one to fix.
+ */
+export function productionSecretProblem(): "missing" | "development" | "short" | null {
+  const configured = (process.env.RMS_SECRET_KEY ?? "").trim();
+  if (!configured) return "missing";
+  if (configured === DEFAULT_SECRET) return "development";
+  if (configured.length < MIN_SECRET_LENGTH) return "short";
+  return null;
+}
+
 /** Fail closed rather than issuing production sessions with the demo secret. */
 export function validateProductionEnvironment(): void {
   if (!isProduction()) return;
-  const configured = process.env.RMS_SECRET_KEY ?? "";
-  if (configured.trim().length < 32 || configured === DEFAULT_SECRET) {
-    throw new Error("RMS_SECRET_KEY must be a stable random value of at least 32 characters in production");
-  }
+  const problem = productionSecretProblem();
+  if (problem === null) return;
+  // Single line on purpose: the API entry point already returns the first
+  // clause to the browser, and the guidance is then appended for operators.
+  throw new Error(
+    `RMS_SECRET_KEY must be a stable random value of at least 32 characters in production. ${productionSecretGuidance(problem)}`,
+  );
 }
 
 export function secret(): string {
   validateProductionEnvironment();
   return process.env.RMS_SECRET_KEY || DEFAULT_SECRET;
+}
+
+/** Human-readable, secret-free guidance for the current configuration problem. */
+export function productionSecretGuidance(problem: "missing" | "development" | "short"): string {
+  if (problem === "missing") {
+    return "RMS_SECRET_KEY is empty. Generate one with `openssl rand -base64 48` (or `node -e \"console.log(require('node:crypto').randomBytes(48).toString('base64'))\"`) and set it in the environment or .env file, then restart.";
+  }
+  if (problem === "development") {
+    return "RMS_SECRET_KEY is still the public development fallback. Replace it with an independently generated random value before serving clients.";
+  }
+  return `RMS_SECRET_KEY is shorter than ${MIN_SECRET_LENGTH} characters. Generate a longer random value and restart — changing it signs every user out.`;
 }
 
 export function isProduction(): boolean {
