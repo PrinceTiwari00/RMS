@@ -26,8 +26,54 @@ function secretKeyDiagnostics(): string[] {
   return [`RMS_SECRET_KEY: set to a value of ${trimmed.length} characters (value never logged).`];
 }
 
+/**
+ * Make sure the SQLite data directory is actually writable.
+ *
+ * AWS Amplify Hosting's compute filesystem is read-only except for /tmp. With
+ * no RMS_DATA_DIR set, src/db/client.ts defaults to `<cwd>/data`; there the
+ * first `mkdir` throws EROFS and every page that touches the database 500s.
+ * Fall back to an OS temp directory with a loud warning instead: the site
+ * boots and works, at the cost of ephemeral storage — the warning tells the
+ * operator to configure DATABASE_URL (managed PostgreSQL) or RMS_DATA_DIR on
+ * a persistent volume for durability. An explicitly configured RMS_DATA_DIR
+ * is never overridden: if the operator points it somewhere unwritable, the
+ * real filesystem error should surface where the database is opened.
+ */
+async function ensureWritableDataDir(): Promise<void> {
+  if (process.env.RMS_DATA_DIR) return;
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const os = await import("node:os");
+
+  const usable = (dir: string): boolean => {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.accessSync(dir, fs.constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const preferred = path.join(process.cwd(), "data");
+  if (usable(preferred)) return;
+  const fallback = path.join(os.tmpdir(), "rms-data");
+  if (!usable(fallback)) return; // nothing writable — let the real error surface
+
+  process.env.RMS_DATA_DIR = fallback;
+  console.warn(
+    [
+      `RMS data directory ${preferred} is not writable (read-only deploy filesystem, e.g. AWS Amplify Hosting compute).`,
+      `Falling back to ${fallback} — data stored there is EPHEMERAL and disappears on every redeploy or cold start.`,
+      "For durable data set DATABASE_URL to a managed PostgreSQL database (see .env.example),",
+      "or set RMS_DATA_DIR to a writable persistent volume, then redeploy.",
+    ].join("\n"),
+  );
+}
+
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  await ensureWritableDataDir();
   const { isProduction, productionSecretGuidance, productionSecretProblem } = await import(
     "@/lib/session-core"
   );
