@@ -251,6 +251,12 @@ do not add `ln` workarounds back.
    on every redeploy or cold start. For durable data set `DATABASE_URL` to a
    managed PostgreSQL database (e.g. Neon — see `.env.example`), which is the
    recommended configuration on Amplify.
+5. **Quote buildspec commands containing `: `.** Amplify's buildspec parser
+   rejects the whole file with `CustomerError: The commands provided in the
+   buildspec are malformed` when a command line contains an unquoted
+   colon-space (even inside an `echo`). Keep every command in `amplify.yml`
+   either colon-free or wrapped in single quotes, and validate the file with
+   a YAML parser after editing.
 
 ```bash
 # After merging to main and the deploy finishes, expect a healthy log line
