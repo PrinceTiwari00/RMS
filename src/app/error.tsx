@@ -63,7 +63,10 @@ export default function ErrorBoundary({
                 <code className="rounded bg-paper-raised px-1.5 py-0.5 font-mono text-xs">
                   RMS_SECRET_KEY
                 </code>{" "}
-                in the environment (or in <code className="font-mono text-xs">.env</code>).
+                in the environment: Amplify Hosting → App settings → Environment variables
+                (then Redeploy this version), Render → Environment tab, Docker Compose →{" "}
+                <code className="font-mono text-xs">.env</code>, systemd →{" "}
+                <code className="font-mono text-xs">EnvironmentFile</code>.
               </li>
               <li>Restart the server so the new value is read.</li>
               <li>

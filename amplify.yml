@@ -1,0 +1,33 @@
+# AWS Amplify Hosting build spec for RMS (Next.js SSR).
+#
+# This file is authoritative for the Amplify build: it deliberately contains
+# NO `ln -s` / symlink step. Standalone output already bundles its server
+# chunks under .next/server/chunks and resolves them relative to server.js,
+# and Amplify's compute filesystem is read-only, so any `ln` at startup or
+# in the build fails with "Read-only file system" or a stale link.
+# Asset staging happens at BUILD time in scripts/prepare-standalone.mjs,
+# which `npm run build` runs automatically via the `postbuild` hook.
+#
+# RMS_SECRET_KEY (and RMS_SETUP_TOKEN) must be set in the Amplify console —
+# App settings -> Environment variables — before the first production deploy,
+# then trigger "Redeploy this version": environment variables are only baked
+# into a deployment when it is built. A key that is missing at runtime makes
+# the server refuse to boot by design.
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - npm ci
+        - test -n "$RMS_SECRET_KEY" && echo "RMS_SECRET_KEY is set for this build." || echo "WARNING: RMS_SECRET_KEY is NOT set — the deployed app will refuse to start in production mode. Add it under App settings -> Environment variables, then redeploy."
+    build:
+      commands:
+        - npm run build
+  artifacts:
+    baseDirectory: .next
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - node_modules/**/*
+      - .next/cache/**/*

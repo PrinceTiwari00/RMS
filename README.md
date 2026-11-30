@@ -328,12 +328,15 @@ An empty workspace is initialized once at `/setup` with `RMS_SETUP_TOKEN`, a
 restaurant profile, and a new hashed manager PIN. Blank the setup token after
 initialization and recreate the container.
 
-For a direct standalone run, keep secrets outside Next's build-time `.env`
-discovery and use `RMS_ENV_FILE=/secure/path/rms.env npm run start`. The start
-script prepares standalone assets and resolves `RMS_DATA_DIR` to an absolute
-path. The post-build/start cleanup removes any traced `data`, `backups`, or
-`.env*` files from standalone output. The backup wrapper accepts the same
-`RMS_ENV_FILE` variable.
+For a direct standalone run, set secrets in the process environment (hosting
+platforms inject them there — the app never reads `.env` on its own), or point
+`RMS_ENV_FILE` at a file: `RMS_ENV_FILE=/secure/path/rms.env npm run start`.
+Standalone assets (`.next/static` and the runtime SQL schemas) are staged at
+**build time** by the `postbuild` hook with plain copies — no symlinks are ever
+created, and the start step only verifies the staged output, so it works on
+read-only filesystems such as AWS Amplify Hosting compute. The postbuild
+cleanup removes any traced `data`, `backups`, or `.env*` files from standalone
+output. The backup wrapper accepts the same `RMS_ENV_FILE` variable.
 
 This baseline is one EC2 instance with local persistent storage and one SQLite
 writer. It does not provide certified card settlement, automatic restaurant-LAN

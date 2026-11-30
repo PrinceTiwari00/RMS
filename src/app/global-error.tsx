@@ -33,7 +33,7 @@ export default function GlobalError({
             </h1>
             <p className="text-sm leading-relaxed text-ink-soft">
               {keyProblem
-                ? "Production mode needs a stable RMS_SECRET_KEY. Copy .env.example to .env, set the key to a random value of at least 32 characters, and restart."
+                ? "Production mode needs a stable RMS_SECRET_KEY: a random value of at least 32 characters set in your hosting environment (Amplify Hosting: App settings → Environment variables, then Redeploy this version; Render: Environment tab; Docker Compose: .env; systemd: EnvironmentFile). Set it, redeploy/restart, and try again."
                 : "The server failed while rendering this page. Check the server log for details, then restart."}
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">

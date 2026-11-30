@@ -207,6 +207,40 @@ If the process exits immediately with this message, the deploy platform will
 usually retry it. Keep the service stopped until the variable is set, otherwise
 the retries only fill the log.
 
+### 5a-i. AWS Amplify Hosting: logs repeat `RMS_SECRET_KEY ... refused to start`
+
+Two Amplify-specific rules apply:
+
+1. **Environment variables are per deployment, not per console session.**
+   Setting `RMS_SECRET_KEY` under **App settings → Environment variables**
+   updates the build environment only; the running compute keeps the previous
+   values. After adding or changing the variable, trigger **Redeploy this
+   version** (or push a commit). A missing `RMS_SECRET_KEY` at runtime makes
+   the process exit by design — that is the repeated error you see. On boot
+   the log prints a non-secret diagnostic (`NODE_ENV`, `RMS_ENV` and whether
+   the variable is unset/empty/short, never its value), so read the first
+   line of the block to see exactly what the compute sees.
+2. **The compute filesystem is read-only except for `/tmp`.** Any startup or
+   build step that creates links or copies files into application directories
+   (for example `ln -s .next/server/chunks chunks`, or a wrapper that stages
+   `.next` at launch) fails with `Read-only file system` on every request.
+   This repository never creates symlinks: standalone assets are staged at
+   build time by the `postbuild` hook (`scripts/prepare-standalone.mjs`) with
+   plain file copies, and the startup scripts only verify the result. If your
+   Amplify console's custom build or start settings contain an `ln -s` or
+   similar command, remove it — the repo's `amplify.yml` supersedes console
+   build defaults and is the reference configuration.
+
+If the logs show both errors together, fix the environment variable first
+(amplify.yml warns but never fails the build on purpose), then redeploy once;
+do not add `ln` workarounds back.
+
+```bash
+# After merging to main and the deploy finishes, expect a healthy log line
+# instead of the refusal:
+curl -fsS https://<your-amplify-domain>/api/health
+```
+
 ## 6. Consistent backups and restore
 
 `scripts/backup-sqlite.ts` snapshots **every** database — `control.db`, the legacy
