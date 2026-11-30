@@ -235,6 +235,23 @@ If the logs show both errors together, fix the environment variable first
 (amplify.yml warns but never fails the build on purpose), then redeploy once;
 do not add `ln` workarounds back.
 
+3. **The Node version is selected only by `amplify.yml`.** The build image
+   ignores `.node-version`, `.nvmrc` and `package.json` engines. The
+   `nvm install 22.22.3 && nvm use 22.22.3` lines in `amplify.yml` pin the
+   build Node (and, on Amplify SSR, the compute runtime follows whichever
+   Node major built the app). RMS is built on the built-in `node:sqlite`
+   module, which exists only from Node 22.5 and works without a flag only
+   from 22.13 — with the wrong Node the build fails while "Collecting page
+   data" with `ERR_UNKNOWN_BUILTIN_MODULE: node:sqlite`, and the npm
+   `prebuild` hook (`scripts/check-node.mjs`) prints the same guidance. Keep
+   the pin in sync with `.node-version`.
+4. **SQLite storage on the read-only compute is ephemeral.** Without
+   `RMS_DATA_DIR` (and without `DATABASE_URL`), startup falls back to a temp
+   directory under `/tmp` and logs a warning; everything stored there is lost
+   on every redeploy or cold start. For durable data set `DATABASE_URL` to a
+   managed PostgreSQL database (e.g. Neon — see `.env.example`), which is the
+   recommended configuration on Amplify.
+
 ```bash
 # After merging to main and the deploy finishes, expect a healthy log line
 # instead of the refusal:

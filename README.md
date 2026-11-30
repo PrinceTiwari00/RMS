@@ -42,8 +42,13 @@ of printing a 100% margin — an unknown cost is not a free dish.
 
 ## Run locally
 
-Requirements: **Node.js 22.22.3 or newer** (the app uses the built-in `node:sqlite`
-driver) and npm.
+Requirements: **Node.js 22.22.3 or newer** and npm (the app uses the built-in
+`node:sqlite` driver, which only works without a flag from Node 22.13; the
+`prebuild` hook `scripts/check-node.mjs` fails fast with instructions on a
+too-old Node). On AWS Amplify Hosting the version is pinned by the
+`nvm install` / `nvm use` lines in `amplify.yml` — Amplify ignores
+`.node-version`, `.nvmrc` and `package.json` engines, so do not remove those
+lines.
 
 For a clean client/production workspace (no sample staff, sales or menu):
 
