@@ -32,7 +32,10 @@ frontend:
       commands:
         - nvm install 22.22.3 && nvm use 22.22.3 && node --version
         - npm ci
-        - test -n "$RMS_SECRET_KEY" && echo "RMS_SECRET_KEY is set for this build." || echo "WARNING: RMS_SECRET_KEY is NOT set — the deployed app will refuse to start in production mode. Add it under App settings -> Environment variables, then redeploy."
+        # Amplify's buildspec parser rejects unquoted commands containing ': '
+        # ("CustomerError: The commands provided in the buildspec are malformed").
+        # Keep every command either colon-free or wrapped in single quotes.
+        - 'test -n "$RMS_SECRET_KEY" && echo "RMS_SECRET_KEY is set for this build." || echo "WARNING - RMS_SECRET_KEY is NOT set; the deployed app will refuse to start in production mode. Add it under App settings -> Environment variables, then redeploy."'
     build:
       commands:
         - nvm install 22.22.3 && nvm use 22.22.3 && node --version
