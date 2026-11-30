@@ -1,14 +1,10 @@
 /** Remove runtime data/secrets that Next may copy into standalone output. */
-import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { cleanStandalone } from "./prepare-standalone.mjs";
 
-const standalone = path.join(process.cwd(), ".next", "standalone");
-if (!fs.existsSync(standalone)) process.exit(0);
-
-for (const name of ["data", "data-demo", "backups"]) {
-  fs.rmSync(path.join(standalone, name), { recursive: true, force: true });
-}
-for (const name of fs.readdirSync(standalone)) {
-  if (/^\.env(?:\.|$)/.test(name)) fs.rmSync(path.join(standalone, name), { recursive: true, force: true });
-}
+// Resolve from this script's location, not cwd, so the cleanup can't
+// silently no-op (or clean the wrong tree) when run from elsewhere.
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+cleanStandalone(root);
 console.log("Removed runtime data and environment files from standalone output.");

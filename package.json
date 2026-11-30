@@ -8,7 +8,7 @@
     "dev": "node scripts/dev.mjs",
     "dev:demo": "node scripts/dev.mjs --demo",
     "build": "next build",
-    "postbuild": "node scripts/clean-standalone.mjs",
+    "postbuild": "node scripts/prepare-standalone.mjs",
     "start": "node scripts/start-standalone.mjs",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",

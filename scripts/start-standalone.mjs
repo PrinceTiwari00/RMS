@@ -2,23 +2,31 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { ensureStandalone } from "./prepare-standalone.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 process.chdir(root);
-const envFile = process.env.RMS_ENV_FILE;
-if (envFile) process.loadEnvFile(path.resolve(root, envFile));
-else if (fs.existsSync(path.join(root, ".env"))) process.loadEnvFile(path.join(root, ".env"));
+// RMS_SECRET_KEY and every other setting are read from process.env — hosting
+// platforms (Amplify, Render, Docker, systemd) inject them there. A `.env`
+// file is only ever loaded when RMS_ENV_FILE points at one explicitly; the
+// implicit fallback was removed so startup never depends on a file the
+// build artifact may not contain.
+if (process.env.RMS_ENV_FILE) {
+  const envFile = path.resolve(root, process.env.RMS_ENV_FILE);
+  if (!fs.existsSync(envFile)) {
+    console.error(`RMS_ENV_FILE is set to ${envFile} but no such file exists.`);
+    process.exit(1);
+  }
+  process.loadEnvFile(envFile);
+}
 
-const standalone = path.join(root, ".next", "standalone");
-const server = path.join(standalone, "server.js");
-if (!fs.existsSync(server)) {
-  console.error("Missing .next/standalone/server.js. Run npm run build first.");
+try {
+  ensureStandalone(root);
+} catch (error) {
+  console.error(error.message);
   process.exit(1);
 }
-await import("./clean-standalone.mjs");
-fs.cpSync(path.join(root, ".next/static"), path.join(standalone, ".next/static"), { recursive: true });
-fs.mkdirSync(path.join(standalone, "src/db"), { recursive: true });
-for (const name of ["schema.sql", "control-schema.sql"]) fs.copyFileSync(path.join(root, "src/db", name), path.join(standalone, "src/db", name));
+const server = path.join(root, ".next", "standalone", "server.js");
 
 const env = { ...process.env, NODE_ENV: "production", HOSTNAME: process.env.RMS_HOSTNAME || "0.0.0.0", PORT: process.env.PORT || "3000" };
 env.RMS_DATA_DIR = path.resolve(root, process.env.RMS_DATA_DIR || "data");
