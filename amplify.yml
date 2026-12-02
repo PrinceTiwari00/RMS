@@ -18,6 +18,14 @@
 # link. Asset staging happens at BUILD time in scripts/prepare-standalone.mjs,
 # which `npm run build` runs automatically via the `postbuild` hook.
 #
+# The standalone entry must be CommonJS. Amplify's compute entry loads it with
+# `require("./server.js")`. If package.json declares `"type": "module"`, Next.js
+# writes an ES module there instead and copies that package.json into the
+# standalone root, so Node refuses to require it: the deploy succeeds and every
+# request returns 502 ("require() of ES Module /var/task/server.js ... not
+# supported"). Do not add `"type": "module"` back;
+# scripts/prepare-standalone.mjs fails the build if the entry is ever ESM.
+#
 # RMS_SECRET_KEY (and RMS_SETUP_TOKEN) must be set in the Amplify console —
 # App settings -> Environment variables — before the first production deploy,
 # then trigger "Redeploy this version": environment variables are only baked

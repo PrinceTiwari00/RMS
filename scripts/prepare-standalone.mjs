@@ -25,6 +25,12 @@
  *     Otherwise it falls back to a build-time prepare and fails with an
  *     actionable message if the filesystem is read-only.
  *
+ * The standalone entry must stay CommonJS. Next.js writes
+ * `.next/standalone/server.js` as an ES module whenever the project's
+ * package.json declares `"type": "module"`, and AWS Amplify's compute entry
+ * loads that file with `require()`. `assertCommonJsEntry` turns the resulting
+ * runtime 502 into a build failure.
+ *
  * Never `ln -s` anything here: startup code that writes into `.next` crashes
  * on read-only deploy filesystems.
  */
@@ -64,6 +70,46 @@ export function isStaged(root) {
   if (!fs.existsSync(path.join(standalone, "server.js"))) return false;
   if (!staticAssetsPresent(standalone)) return false;
   return SCHEMA_FILES.every((name) => fs.existsSync(path.join(standalone, "src", "db", name)));
+}
+
+/**
+ * Fail the build when the standalone entry is an ES module.
+ *
+ * Next.js emits `.next/standalone/server.js` as ESM whenever the project's
+ * package.json declares `"type": "module"`, and copies that package.json into
+ * the standalone root. AWS Amplify's compute entry then loads the file with
+ * `require()` (CommonJS) and Node refuses:
+ *
+ *   Failed to load server entry "./server.js" (cjs):
+ *   require() of ES Module /var/task/server.js from /var/task/proxy-entrypoint.mjs not supported
+ *
+ * The deployment reports success and every request returns 502, so catch it
+ * here: the build fails with the fix instead of shipping a dead artifact.
+ */
+export function assertCommonJsEntry(root) {
+  const standalone = standaloneDir(root);
+  const server = path.join(standalone, "server.js");
+  if (!fs.existsSync(server)) return; // prepareStandalone reports the missing build.
+  let type;
+  const manifest = path.join(standalone, "package.json");
+  if (fs.existsSync(manifest)) {
+    try {
+      type = JSON.parse(fs.readFileSync(manifest, "utf8")).type;
+    } catch {
+      // Not a package.json this build wrote; the source check below still applies.
+    }
+  }
+  // Next's ESM preamble sits at the top of the file and the inlined config that
+  // follows is one long line, so only the head is scanned for import syntax.
+  const head = fs.readFileSync(server, "utf8").split("\n", 16).join("\n");
+  const esmSyntax = /^\s*import\s/m.test(head) || /\bimport\.meta\b/.test(head);
+  if (type !== "module" && !esmSyntax) return;
+  throw new Error(
+    "The standalone server entry is an ES module, but AWS Amplify's compute entry loads " +
+      ".next/standalone/server.js with require() (CommonJS) and Node refuses — the deploy " +
+      "would succeed and then answer every request with 502. Remove \"type\": \"module\" from " +
+      "package.json so Next.js emits the CommonJS entry, then rebuild.",
+  );
 }
 
 /** Remove runtime data/secrets Next may copy into standalone output. */
@@ -108,6 +154,7 @@ export function prepareStandalone(root) {
   if (!fs.existsSync(server)) {
     throw new Error("Missing .next/standalone/server.js. Run npm run build first.");
   }
+  assertCommonJsEntry(root);
   cleanStandalone(root);
   removeLegacySymlinks(root);
 
@@ -156,6 +203,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   try {
     const { reused } = ensureStandalone(root);
+    // Also runs when the output was already staged, so a redeploy cannot ship
+    // an ES module entry just because nothing needed staging.
+    assertCommonJsEntry(root);
     console.log(
       reused
         ? "Standalone output is already staged; nothing to do."

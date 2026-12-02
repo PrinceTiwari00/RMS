@@ -257,6 +257,16 @@ do not add `ln` workarounds back.
    colon-space (even inside an `echo`). Keep every command in `amplify.yml`
    either colon-free or wrapped in single quotes, and validate the file with
    a YAML parser after editing.
+6. **502 Bad Gateway with `require() of ES Module /var/task/server.js ... not
+   supported`.** Amplify's compute entry loads the standalone server with
+   `require()` (CommonJS). Next.js writes `.next/standalone/server.js` as an ES
+   module — and copies `"type": "module"` into the standalone `package.json` —
+   whenever the project's `package.json` declares `"type": "module"`, and Node
+   then refuses to `require()` it. The build never runs `server.js`, so the
+   deployment reports success while every request returns 502. Keep
+   `package.json` free of `"type": "module"`; `scripts/prepare-standalone.mjs`
+   fails the build if the entry is ever an ES module again. The `.mjs` files
+   under `scripts/` stay ES modules by extension.
 
 ```bash
 # After merging to main and the deploy finishes, expect a healthy log line
