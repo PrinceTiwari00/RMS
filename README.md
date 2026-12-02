@@ -48,7 +48,11 @@ Requirements: **Node.js 22.22.3 or newer** and npm (the app uses the built-in
 too-old Node). On AWS Amplify Hosting the version is pinned by the
 `nvm install` / `nvm use` lines in `amplify.yml` — Amplify ignores
 `.node-version`, `.nvmrc` and `package.json` engines, so do not remove those
-lines.
+lines. Amplify's compute entry also loads the standalone server with `require()`,
+so `package.json` must not declare `"type": "module"`: Next.js would then write
+an ES module `server.js` that Node refuses to require, the deployment would
+still succeed, and every request would return 502.
+`scripts/prepare-standalone.mjs` fails the build if that ever comes back.
 
 For a clean client/production workspace (no sample staff, sales or menu):
 

@@ -16,6 +16,7 @@ async function importPrepare() {
     isStaged: (root: string) => boolean;
     cleanStandalone: (root: string) => void;
     removeLegacySymlinks: (root: string) => void;
+    assertCommonJsEntry: (root: string) => void;
   };
 }
 
@@ -139,5 +140,43 @@ describe("standalone preparation (replaces ln -s .next/server/chunks chunks)", (
     const root = makeRoot(false);
     const { ensureStandalone } = await importPrepare();
     expect(() => ensureStandalone(root)).toThrow(/Missing \.next\/standalone\/server\.js/);
+  });
+});
+
+describe("standalone entry must stay CommonJS (AWS Amplify loads it with require())", () => {
+  it("keeps the project free of type: module so Next.js emits the CommonJS entry", () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")) as { type?: string };
+    expect(manifest.type).toBeUndefined();
+  });
+
+  it("accepts the CommonJS entry Next.js writes without type: module", async () => {
+    const root = makeRoot();
+    const standalone = path.join(root, ".next", "standalone");
+    fs.writeFileSync(path.join(standalone, "package.json"), JSON.stringify({ name: "rms" }));
+    fs.writeFileSync(path.join(standalone, "server.js"), "const path = require('path')\n");
+    const { prepareStandalone, assertCommonJsEntry } = await importPrepare();
+    expect(() => assertCommonJsEntry(root)).not.toThrow();
+    expect(() => prepareStandalone(root)).not.toThrow();
+  });
+
+  it("fails the build when the standalone package.json declares type: module", async () => {
+    const root = makeRoot();
+    const standalone = path.join(root, ".next", "standalone");
+    fs.writeFileSync(path.join(standalone, "package.json"), JSON.stringify({ name: "rms", type: "module" }));
+    fs.writeFileSync(
+      path.join(standalone, "server.js"),
+      "import path from 'node:path'\nimport module from 'node:module'\nconst require = module.createRequire(import.meta.url)\n",
+    );
+    const { prepareStandalone, assertCommonJsEntry } = await importPrepare();
+    expect(() => assertCommonJsEntry(root)).toThrow(/ES module/);
+    expect(() => prepareStandalone(root)).toThrow(/Remove "type": "module"/);
+  });
+
+  it("fails the build when server.js uses ES module syntax even without a package type", async () => {
+    const root = makeRoot();
+    const standalone = path.join(root, ".next", "standalone");
+    fs.writeFileSync(path.join(standalone, "server.js"), "import path from 'node:path'\nconst dir = path.join('.')\n");
+    const { prepareStandalone } = await importPrepare();
+    expect(() => prepareStandalone(root)).toThrow(/ES module/);
   });
 });
